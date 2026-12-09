@@ -296,10 +296,13 @@ async fn public_client_and_mismatched_client_id() {
         client_id: Some(CLIENT),
         ..Default::default()
     };
-    let id = authenticate_client(&form, &m, &s, &NoFetcher, &store, None)
+    let r = authenticate_client(&form, &m, &s, &NoFetcher, &store, None)
         .await
         .unwrap();
-    assert_eq!(id, CLIENT);
+    // A public client is not authenticated: it must not reach an ID-JAG verifier.
+    assert_eq!(r.client_id, CLIENT);
+    assert!(!r.authenticated);
+    assert_eq!(r.idjag_client_id(), None);
 }
 
 // --------------------------------------------------------------------------- SafeFetcher

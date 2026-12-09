@@ -28,17 +28,22 @@
 //! Failures are [`WagError`]s mapped with the CIMD reason table ([`Profile::Cimd`]):
 //! `invalid_client`, with `client_metadata_unavailable` as HTTP 503.
 
-use crate::config::KeySourceConfig;
 use crate::config::{check_issuer_url, host as url_host, tail as url_tail};
 use crate::errors::{ConfigError, ConfigErrorCode as C, Profile, Reason, WagError};
 use crate::jose::{is_supported_alg, parse_compact, PublicKey, PRIVATE_MEMBERS};
-use crate::keys::{BoxFuture, Fetcher, KeySource};
+use crate::keys::{BoxFuture, KeySource};
 use crate::replay::ReplayStore;
 use crate::verify::{json_int, norm_typ, now_unix, num};
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::future::Future;
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 
 /// The `client_assertion_type` of `private_key_jwt` (RFC 7523 section 2.2).
 pub const CLIENT_ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -1011,15 +1016,229 @@ pub struct ClientAuthForm<'a> {
     pub authorization: bool,
 }
 
-/// Authenticates CIMD clients (design-cimd.md section 8), caching `jwks_uri` key sets.
+/// The outcome of client authentication (design-cimd.md section 8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientAuthResult {
+    /// The client's `client_id` (the document URL).
+    pub client_id: String,
+    /// True only for `private_key_jwt`, where a credential was verified; false for a public
+    /// (`none`) client. Pass `client_id` to an ID-JAG verifier only when this is true
+    /// (see [`ClientAuthResult::idjag_client_id`]).
+    pub authenticated: bool,
+}
+
+impl ClientAuthResult {
+    /// The `client_id` to hand to an ID-JAG verifier: `Some` only for an authenticated client,
+    /// so a public client presenting an ID-JAG is refused (`client_auth_required`).
+    pub fn idjag_client_id(&self) -> Option<&str> {
+        self.authenticated.then_some(self.client_id.as_str())
+    }
+}
+
+/// Most keys a client key set may hold.
+const MAX_CLIENT_KEYS: usize = 16;
+
+/// A client key set (inline `jwks` or a fetched `jwks_uri`): a JWK Set of at most 16 keys with no
+/// duplicate `kid`, holding at least one usable key. `Err` means the set is invalid (terminal).
+fn client_key_set(set: &Value) -> Result<Vec<PublicKey>, String> {
+    let Some(keys) = set
+        .get("keys")
+        .and_then(Value::as_array)
+        .filter(|_| set.is_object())
+    else {
+        return Err("the key set is not a JWK Set".into());
+    };
+    if keys.len() > MAX_CLIENT_KEYS {
+        return Err(format!(
+            "the key set holds more than {MAX_CLIENT_KEYS} keys"
+        ));
+    }
+    let mut kids = HashSet::new();
+    for k in keys {
+        if let Some(kid) = k.get("kid").and_then(Value::as_str) {
+            if !kids.insert(kid) {
+                return Err("the key set has two keys with the same kid".into());
+            }
+        }
+    }
+    let usable = crate::jose::parse_jwks(set)?;
+    if usable.is_empty() {
+        return Err("the key set has no usable key".into());
+    }
+    Ok(usable)
+}
+
+#[derive(Clone, Debug)]
+enum KeyFailure {
+    /// The keys were dropped (revocation): assertions fail with `client_assertion_invalid`.
+    Terminal(String),
+    /// Old keys are kept until `max_cache_ttl` after the last successful fetch.
+    Transient(String),
+}
+
+#[derive(Default)]
+struct KeyState {
+    keys: Option<Arc<Vec<PublicKey>>>,
+    /// Last successful fetch.
+    fetched_at: f64,
+    fresh_until: f64,
+    /// Last attempt (rate limit).
+    tried_at: Option<f64>,
+    /// The last failure; `None` after a success.
+    failure: Option<KeyFailure>,
+}
+
+/// One client's `jwks_uri` key set (design-cimd.md section 8 step 5), cached for [`cache_ttl`]
+/// and refetched at most once per refetch interval when stale or for an unknown `kid`.
+struct ClientKeys {
+    uri: String,
+    state: Mutex<KeyState>,
+    refresh: async_lock::Mutex<()>,
+}
+
+impl ClientKeys {
+    fn new(uri: &str) -> Self {
+        ClientKeys {
+            uri: uri.to_string(),
+            state: Mutex::new(KeyState::default()),
+            refresh: async_lock::Mutex::new(()),
+        }
+    }
+
+    async fn fetch(
+        &self,
+        settings: &CimdSettings,
+        fetcher: &dyn MetadataFetcher,
+    ) -> Result<(Vec<PublicKey>, i64), KeyFailure> {
+        let terminal = |m: String| Err(KeyFailure::Terminal(m));
+        let resp = match fetcher.fetch(&self.uri).await {
+            Ok(r) => r,
+            Err(FetchError::Transient(m)) => return Err(KeyFailure::Transient(m)),
+            Err(FetchError::Refused(m)) => return terminal(m),
+        };
+        if (500..=599).contains(&resp.status) {
+            return Err(KeyFailure::Transient(format!(
+                "jwks_uri returned HTTP {}",
+                resp.status
+            )));
+        }
+        if resp.status != 200 {
+            return terminal(format!("jwks_uri returned HTTP {}", resp.status));
+        }
+        if resp.body.len() as u64 > settings.max_jwks_bytes.max(0) as u64 {
+            return terminal("the jwks_uri key set is larger than max_jwks_bytes".into());
+        }
+        let set = match std::str::from_utf8(&resp.body).ok().map(crate::json::parse) {
+            Some(Ok(v)) => v,
+            _ => return terminal("jwks_uri did not return JSON".into()),
+        };
+        let keys = client_key_set(&set).map_err(KeyFailure::Terminal)?;
+        let ttl = cache_ttl(
+            resp.headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            settings,
+        );
+        Ok((keys, ttl))
+    }
+
+    async fn keys_for(
+        &self,
+        kid: Option<&str>,
+        alg: &str,
+        now: f64,
+        settings: &CimdSettings,
+        fetcher: &dyn MetadataFetcher,
+        refetch_interval: f64,
+    ) -> Result<Vec<PublicKey>, WagError> {
+        let wants = |s: &KeyState| {
+            let stale = s.tried_at.is_none() || now >= s.fresh_until;
+            let unknown = kid.is_some_and(|kid| {
+                s.keys
+                    .as_ref()
+                    .is_some_and(|k| !k.iter().any(|k| k.kid.as_deref() == Some(kid)))
+            });
+            let allowed = s.tried_at.is_none_or(|t| now - t >= refetch_interval);
+            (stale || unknown, unknown, allowed)
+        };
+        let (want, unknown, allowed) = wants(&lock(&self.state));
+        let mut fetch_failed = false;
+        if want && allowed {
+            let _guard = self.refresh.lock().await;
+            // Another caller may have fetched while this one waited.
+            let (want, _, allowed) = wants(&lock(&self.state));
+            if want && allowed {
+                lock(&self.state).tried_at = Some(now);
+                let outcome = self.fetch(settings, fetcher).await;
+                let mut s = lock(&self.state);
+                match outcome {
+                    Ok((keys, ttl)) => {
+                        s.keys = Some(Arc::new(keys));
+                        s.fetched_at = now;
+                        s.fresh_until = now + ttl as f64;
+                        s.failure = None;
+                    }
+                    Err(f) => {
+                        fetch_failed = true;
+                        if matches!(f, KeyFailure::Terminal(_)) {
+                            s.keys = None;
+                            s.fresh_until = now;
+                        }
+                        s.failure = Some(f);
+                    }
+                }
+            }
+        }
+        let s = lock(&self.state);
+        let unavailable =
+            |m: String| refuse(Reason::KeysUnavailable, format!("client keys unavailable: {m}"));
+        let keys = match (&s.keys, &s.failure) {
+            (None, Some(KeyFailure::Terminal(m))) => {
+                return Err(refuse(
+                    Reason::ClientAssertionInvalid,
+                    format!("the client's jwks_uri key set is unusable: {m}"),
+                ))
+            }
+            (None, Some(KeyFailure::Transient(m))) => return Err(unavailable(m.clone())),
+            (None, None) => return Err(unavailable("no successful fetch yet".into())),
+            (Some(_), _) if now - s.fetched_at > settings.max_cache_ttl as f64 => {
+                return Err(unavailable(
+                    "the last successful fetch is older than max_cache_ttl".into(),
+                ))
+            }
+            (Some(_), Some(KeyFailure::Transient(m))) if fetch_failed && unknown => {
+                // The unknown kid may be in the set that could not be fetched: retry later.
+                return Err(unavailable(m.clone()));
+            }
+            (Some(k), _) => k.clone(),
+        };
+        drop(s);
+        select_keys(&keys, kid, alg)
+    }
+}
+
+fn select_keys(keys: &[PublicKey], kid: Option<&str>, alg: &str) -> Result<Vec<PublicKey>, WagError> {
+    match KeySource::select(keys, kid, alg) {
+        Some(c) if !c.is_empty() => Ok(c),
+        _ => Err(refuse(
+            Reason::ClientAssertionInvalid,
+            "no usable client key matches the assertion's kid and alg",
+        )),
+    }
+}
+
+/// Where a client's keys come from.
+enum Keys<'a> {
+    Inline(&'a ClientMetadata),
+    Remote(&'a ClientKeys),
+}
+
+/// Authenticates CIMD clients (design-cimd.md section 8), caching `jwks_uri` key sets for up
+/// to `max_entries` clients.
 pub struct ClientAuthenticator {
     settings: CimdSettings,
-    fetcher: Arc<dyn Fetcher>,
+    fetcher: Arc<dyn MetadataFetcher>,
     replay: Arc<dyn ReplayStore>,
-    sources: Mutex<HashMap<(String, String), Arc<KeySource>>>,
-    key_cache_ttl: f64,
+    sources: Mutex<Bounded<(String, String), Arc<ClientKeys>>>,
     key_refetch_interval: f64,
-    max_clients: usize,
 }
 
 impl std::fmt::Debug for ClientAuthenticator {
@@ -1031,23 +1250,21 @@ impl std::fmt::Debug for ClientAuthenticator {
 }
 
 impl ClientAuthenticator {
-    /// `fetcher` serves `jwks_uri` (use a [`SafeFetcher`] with the `reqwest` feature);
-    /// `replay` keeps assertion `jti`s single use. Key sets are cached 300 s, refetched at most
-    /// every 30 s, for up to 10000 clients.
+    /// `fetcher` serves `jwks_uri` (use [`SafeFetcher::for_keys`] with the `reqwest` feature);
+    /// `replay` keeps assertion `jti`s single use. Key sets are cached under [`cache_ttl`]'s
+    /// rules and refetched at most every 30 s, for up to `max_entries` clients.
     pub fn new(
         settings: CimdSettings,
-        fetcher: Arc<dyn Fetcher>,
+        fetcher: Arc<dyn MetadataFetcher>,
         replay: Arc<dyn ReplayStore>,
     ) -> Result<Self, ConfigError> {
         settings.validate()?;
         Ok(ClientAuthenticator {
+            sources: Mutex::new(Bounded::new(settings.max_entries as usize)),
             settings,
             fetcher,
             replay,
-            sources: Mutex::new(HashMap::new()),
-            key_cache_ttl: 300.0,
             key_refetch_interval: 30.0,
-            max_clients: 10000,
         })
     }
 
@@ -1056,66 +1273,46 @@ impl ClientAuthenticator {
         &self.settings
     }
 
-    fn source(&self, metadata: &ClientMetadata) -> Arc<KeySource> {
-        match &metadata.jwks_uri {
-            None => Arc::new(inline_source(metadata)),
-            Some(uri) => {
-                let mut m = lock(&self.sources);
-                let k = (metadata.client_id.clone(), uri.clone());
-                if let Some(s) = m.get(&k) {
-                    return s.clone();
-                }
-                if m.len() >= self.max_clients {
-                    m.clear(); // simple bound: the cache refills on demand
-                }
-                let s = Arc::new(KeySource::from_parts(
-                    &metadata.client_id,
-                    Some(&KeySourceConfig::JwksUri(uri.clone())),
-                    self.key_cache_ttl,
-                    self.key_refetch_interval,
-                ));
-                m.insert(k, s.clone());
-                s
-            }
+    fn source(&self, client_id: &str, uri: &str) -> Arc<ClientKeys> {
+        let mut m = lock(&self.sources);
+        let k = (client_id.to_string(), uri.to_string());
+        if let Some(s) = m.get(&k) {
+            return s.clone();
         }
+        let s = Arc::new(ClientKeys::new(uri));
+        m.insert(k, s.clone());
+        s
     }
 
-    /// Authenticate a token request's client; returns the authenticated `client_id`.
+    /// Authenticate a token request's client. `authenticated` is false for a public client.
     pub async fn authenticate(
         &self,
         form: &ClientAuthForm<'_>,
         metadata: &ClientMetadata,
         now: Option<f64>,
-    ) -> Result<String, WagError> {
-        let source = match metadata.auth_method {
-            ClientAuthMethod::PrivateKeyJwt => Some(self.source(metadata)),
-            ClientAuthMethod::None => None,
+    ) -> Result<ClientAuthResult, WagError> {
+        let remote = match (&metadata.auth_method, &metadata.jwks_uri) {
+            (ClientAuthMethod::PrivateKeyJwt, Some(uri)) => {
+                Some(self.source(&metadata.client_id, uri))
+            }
+            _ => None,
+        };
+        let keys = match &remote {
+            Some(r) => Keys::Remote(r),
+            None => Keys::Inline(metadata),
         };
         authenticate_with(
             &self.settings,
             form,
             metadata,
-            source.as_deref(),
+            keys,
             self.fetcher.as_ref(),
             self.replay.as_ref(),
+            self.key_refetch_interval,
             now.unwrap_or_else(now_unix),
         )
         .await
     }
-}
-
-fn inline_source(metadata: &ClientMetadata) -> KeySource {
-    KeySource::from_parts(
-        &metadata.client_id,
-        Some(&KeySourceConfig::Jwks(
-            metadata
-                .jwks
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({"keys": []})),
-        )),
-        1.0,
-        1.0,
-    )
 }
 
 /// One-off [`ClientAuthenticator::authenticate`] (no `jwks_uri` caching across calls). Pass a
@@ -1124,71 +1321,62 @@ pub async fn authenticate_client(
     form: &ClientAuthForm<'_>,
     metadata: &ClientMetadata,
     settings: &CimdSettings,
-    fetcher: &dyn Fetcher,
+    fetcher: &dyn MetadataFetcher,
     replay: &dyn ReplayStore,
     now: Option<f64>,
-) -> Result<String, WagError> {
-    let source = match (&metadata.auth_method, &metadata.jwks_uri) {
-        (ClientAuthMethod::None, _) => None,
-        (_, None) => Some(inline_source(metadata)),
-        (_, Some(uri)) => Some(KeySource::from_parts(
-            &metadata.client_id,
-            Some(&KeySourceConfig::JwksUri(uri.clone())),
-            300.0,
-            30.0,
-        )),
+) -> Result<ClientAuthResult, WagError> {
+    let remote = metadata.jwks_uri.as_deref().map(ClientKeys::new);
+    let keys = match &remote {
+        Some(r) if metadata.auth_method == ClientAuthMethod::PrivateKeyJwt => Keys::Remote(r),
+        _ => Keys::Inline(metadata),
     };
     authenticate_with(
         settings,
         form,
         metadata,
-        source.as_ref(),
+        keys,
         fetcher,
         replay,
+        30.0,
         now.unwrap_or_else(now_unix),
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn authenticate_with(
     settings: &CimdSettings,
     form: &ClientAuthForm<'_>,
     metadata: &ClientMetadata,
-    source: Option<&KeySource>,
-    fetcher: &dyn Fetcher,
+    keys: Keys<'_>,
+    fetcher: &dyn MetadataFetcher,
     replay: &dyn ReplayStore,
+    refetch_interval: f64,
     now: f64,
-) -> Result<String, WagError> {
+) -> Result<ClientAuthResult, WagError> {
     let cid = metadata.client_id.as_str();
-    let (source, method) = match (metadata.auth_method, source) {
-        (ClientAuthMethod::None, _) => {
-            if form.client_assertion.is_some()
-                || form.client_assertion_type.is_some()
-                || form.client_secret.is_some()
-                || form.authorization
-            {
-                return Err(refuse(
-                    Reason::ClientAuthUnexpected,
-                    "this public client must not send client authentication",
-                ));
-            }
-            if form.client_id.is_some_and(|c| c != cid) {
-                return Err(refuse(
-                    Reason::ClientIdMismatch,
-                    "client_id is not the document's",
-                ));
-            }
-            return Ok(cid.to_string());
-        }
-        (m, Some(s)) => (s, m),
-        (_, None) => {
+    if metadata.auth_method == ClientAuthMethod::None {
+        if form.client_assertion.is_some()
+            || form.client_assertion_type.is_some()
+            || form.client_secret.is_some()
+            || form.authorization
+        {
             return Err(refuse(
-                Reason::ClientAssertionInvalid,
-                "no keys for this client",
-            ))
+                Reason::ClientAuthUnexpected,
+                "this public client must not send client authentication",
+            ));
         }
-    };
-    debug_assert_eq!(method, ClientAuthMethod::PrivateKeyJwt);
+        if form.client_id.is_some_and(|c| c != cid) {
+            return Err(refuse(
+                Reason::ClientIdMismatch,
+                "client_id is not the document's",
+            ));
+        }
+        return Ok(ClientAuthResult {
+            client_id: cid.to_string(),
+            authenticated: false,
+        });
+    }
     let invalid = |m: &str| Err(refuse(Reason::ClientAssertionInvalid, m));
     // 1
     let assertion = match (form.client_assertion_type, form.client_assertion) {
@@ -1220,14 +1408,20 @@ async fn authenticate_with(
         Some(_) => return invalid("kid must be a non-empty string"),
     };
     // 5
-    let keys: Vec<PublicKey> =
-        source
-            .keys_for(kid, alg, now, fetcher)
-            .await
-            .map_err(|e| match e.reason {
-                Reason::KeysUnavailable => refuse(Reason::KeysUnavailable, e.detail),
-                _ => refuse(Reason::ClientAssertionInvalid, e.detail),
-            })?;
+    let keys: Vec<PublicKey> = match keys {
+        Keys::Inline(m) => {
+            let set = m
+                .jwks
+                .as_ref()
+                .ok_or_else(|| refuse(Reason::ClientAssertionInvalid, "no keys for this client"))?;
+            let all = client_key_set(set).map_err(|e| refuse(Reason::ClientAssertionInvalid, e))?;
+            select_keys(&all, kid, alg)?
+        }
+        Keys::Remote(r) => {
+            r.keys_for(kid, alg, now, settings, fetcher, refetch_interval)
+                .await?
+        }
+    };
     if !keys
         .iter()
         .any(|k| k.verify(alg, &p.signing_input, &p.signature))
@@ -1294,7 +1488,10 @@ async fn authenticate_with(
         .insert_if_absent(&client_assertion_replay_key(cid, jti), ttl)
         .await
     {
-        Ok(true) => Ok(cid.to_string()),
+        Ok(true) => Ok(ClientAuthResult {
+            client_id: cid.to_string(),
+            authenticated: true,
+        }),
         Ok(false) => Err(refuse(
             Reason::ClientAssertionReplay,
             "this client assertion was already used",
@@ -1340,7 +1537,73 @@ pub trait MetadataFetcher: Send + Sync {
     fn fetch<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>>;
 }
 
+/// Always fails (transient): no HTTP client is configured.
+impl MetadataFetcher for crate::keys::NoFetcher {
+    fn fetch<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+        Box::pin(async {
+            Err(FetchError::Transient(
+                "no HTTP fetcher configured (enable the `reqwest` feature or pass one)".into(),
+            ))
+        })
+    }
+}
+
 // --------------------------------------------------------------------------- resolver
+
+/// An insertion-ordered map of at most `cap` entries: inserting a new key into a full map evicts
+/// the oldest entry. O(log n) per operation.
+struct Bounded<K, V> {
+    cap: usize,
+    seq: u64,
+    map: HashMap<K, (u64, V)>,
+    order: BTreeMap<u64, K>,
+}
+
+impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
+    fn new(cap: usize) -> Self {
+        Bounded {
+            cap: cap.max(1),
+            seq: 0,
+            map: HashMap::new(),
+            order: BTreeMap::new(),
+        }
+    }
+
+    fn get<Q>(&self, k: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.map.get(k).map(|(_, v)| v)
+    }
+
+    fn remove<Q>(&mut self, k: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let (seq, v) = self.map.remove(k)?;
+        self.order.remove(&seq);
+        Some(v)
+    }
+
+    /// Insert or replace (a replaced entry becomes the newest).
+    fn insert(&mut self, k: K, v: V) {
+        if let Some((old, _)) = self.map.remove(&k) {
+            self.order.remove(&old);
+        }
+        while self.map.len() >= self.cap {
+            let Some((_, oldest)) = self.order.pop_first() else {
+                break;
+            };
+            self.map.remove(&oldest);
+        }
+        self.seq += 1;
+        self.order.insert(self.seq, k.clone());
+        self.map.insert(k, (self.seq, v));
+    }
+
+}
 
 struct Entry {
     metadata: ClientMetadata,
@@ -1349,16 +1612,70 @@ struct Entry {
 }
 
 struct Failure {
+    /// When the failed fetch completed.
     at: f64,
     error: WagError,
     transient: bool,
 }
 
-#[derive(Default)]
+type Flight = Arc<async_lock::Mutex<()>>;
+
 struct Cache {
-    entries: HashMap<String, Entry>,
-    failures: HashMap<String, Failure>,
-    flights: HashMap<String, Arc<async_lock::Mutex<()>>>,
+    entries: Bounded<String, Entry>,
+    failures: Bounded<String, Failure>,
+    flights: HashMap<String, Flight>,
+}
+
+/// A caller's share of a single-flight entry; the last one out removes the entry, also when its
+/// caller was cancelled or panicked.
+struct FlightTicket<'a> {
+    cache: &'a Mutex<Cache>,
+    client_id: &'a str,
+    flight: Flight,
+}
+
+impl<'a> FlightTicket<'a> {
+    fn join(cache: &'a Mutex<Cache>, client_id: &'a str) -> Self {
+        let flight = lock(cache)
+            .flights
+            .entry(client_id.to_string())
+            .or_default()
+            .clone();
+        FlightTicket {
+            cache,
+            client_id,
+            flight,
+        }
+    }
+}
+
+impl Drop for FlightTicket<'_> {
+    fn drop(&mut self) {
+        let mut c = lock(self.cache);
+        // Counted under the cache lock, where every clone is made: the map's and this one.
+        if c
+            .flights
+            .get(self.client_id)
+            .is_some_and(|f| Arc::ptr_eq(f, &self.flight) && Arc::strong_count(f) <= 2)
+        {
+            c.flights.remove(self.client_id);
+        }
+    }
+}
+
+/// Polls a future, turning a panic into an `Err`.
+struct CatchUnwind<F>(F);
+
+impl<F: Future + Unpin> Future for CatchUnwind<F> {
+    type Output = std::thread::Result<F::Output>;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let f = &mut self.0;
+        match std::panic::catch_unwind(AssertUnwindSafe(|| Pin::new(&mut *f).poll(cx))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(v)) => Poll::Ready(Ok(v)),
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
 }
 
 /// Fetch, validate and cache Client ID Metadata Documents (design-cimd.md sections 3-7).
@@ -1366,15 +1683,17 @@ struct Cache {
 /// * `client_id` is checked ([`check_client_id`]) before any fetch;
 /// * a valid document is cached for [`cache_ttl`] seconds; errors and invalid documents are never
 ///   cached as documents (a terminal failure also drops the cached document);
-/// * after a failed fetch the `client_id` is not fetched again for `min_fetch_interval`:
-///   requests in between fail with the same reason (or keep the stale document, below);
-/// * a transient failure (network error, timeout, 5xx) keeps serving the cached document until
-///   `max_cache_ttl` after it was fetched; otherwise it is `client_metadata_unavailable` (503);
+/// * after a failed fetch the `client_id` is not fetched again for `min_fetch_interval`, counted
+///   from when the failure completed: requests in between fail with the same reason (or keep
+///   the stale document, below); a panic in the fetcher counts as a terminal failure;
+/// * a transient failure (connection refused/reset, temporary DNS failure, timeout, 5xx) keeps
+///   serving the cached document until `max_cache_ttl` after it was fetched; otherwise it is
+///   `client_metadata_unavailable` (503);
+/// * at most `max_entries` documents and `max_entries` failures are remembered (oldest evicted);
 /// * concurrent resolutions of one `client_id` share one fetch.
 pub struct Resolver {
     settings: CimdSettings,
     fetcher: Arc<dyn MetadataFetcher>,
-    max_entries: usize,
     cache: Mutex<Cache>,
 }
 
@@ -1392,17 +1711,21 @@ enum Lookup {
 }
 
 impl Resolver {
-    /// A resolver caching up to 10000 documents.
+    /// A resolver caching up to `max_entries` documents.
     pub fn new(
         settings: CimdSettings,
         fetcher: Arc<dyn MetadataFetcher>,
     ) -> Result<Self, ConfigError> {
         settings.validate()?;
+        let n = settings.max_entries as usize;
         Ok(Resolver {
             settings,
             fetcher,
-            max_entries: 10000,
-            cache: Mutex::new(Cache::default()),
+            cache: Mutex::new(Cache {
+                entries: Bounded::new(n),
+                failures: Bounded::new(n),
+                flights: HashMap::new(),
+            }),
         })
     }
 
@@ -1450,46 +1773,45 @@ impl Resolver {
             return r;
         }
         // Single flight: one fetch per client_id; the others wait and read its outcome.
-        let flight = lock(&self.cache)
-            .flights
-            .entry(client_id.to_string())
-            .or_default()
-            .clone();
-        let guard = flight.lock().await;
-        let result = match self.lookup(client_id, now) {
-            Lookup::Done(r) => r,
-            Lookup::Fetch(stale) => {
-                let outcome = self.fetcher.fetch(client_id).await;
-                self.settle(client_id, outcome, stale, now)
-            }
+        let ticket = FlightTicket::join(&self.cache, client_id);
+        let _guard = ticket.flight.lock().await;
+        let stale = match self.lookup(client_id, now) {
+            Lookup::Done(r) => return r,
+            Lookup::Fetch(stale) => stale,
         };
-        drop(guard);
-        let mut c = lock(&self.cache);
-        if c.flights
-            .get(client_id)
-            .is_some_and(|f| Arc::ptr_eq(f, &flight) && Arc::strong_count(f) <= 2)
-        {
-            c.flights.remove(client_id);
-        }
-        result
+        let started = std::time::Instant::now();
+        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| {
+            self.fetcher.fetch(client_id)
+        })) {
+            Ok(fut) => CatchUnwind(fut).await,
+            Err(e) => Err(e),
+        };
+        // `now` is the caller's clock; the failure completed this much later.
+        let done = now + started.elapsed().as_secs_f64();
+        let settled = outcome.and_then(|o| {
+            std::panic::catch_unwind(AssertUnwindSafe(|| {
+                self.settle(client_id, o, stale, now, done)
+            }))
+        });
+        settled.unwrap_or_else(|_| {
+            let e = refuse(
+                Reason::ClientMetadataInvalid,
+                "fetching the document failed unexpectedly",
+            );
+            self.fail(client_id, done, &e, false);
+            Err(e)
+        })
     }
 
-    fn fail(&self, client_id: &str, now: f64, error: &WagError, transient: bool) {
+    fn fail(&self, client_id: &str, at: f64, error: &WagError, transient: bool) {
         let mut c = lock(&self.cache);
         if !transient {
             c.entries.remove(client_id);
         }
-        if c.failures.len() >= self.max_entries {
-            c.failures
-                .retain(|_, f| now < f.at + self.settings.min_fetch_interval);
-            if c.failures.len() >= self.max_entries {
-                c.failures.clear();
-            }
-        }
         c.failures.insert(
             client_id.to_string(),
             Failure {
-                at: now,
+                at,
                 error: error.clone(),
                 transient,
             },
@@ -1502,32 +1824,34 @@ impl Resolver {
         outcome: Result<MetadataResponse, FetchError>,
         stale: Option<(ClientMetadata, f64)>,
         now: f64,
+        done: f64,
     ) -> Result<ClientMetadata, WagError> {
         let terminal = |detail: String| {
             let e = refuse(Reason::ClientMetadataInvalid, detail);
-            self.fail(client_id, now, &e, false);
+            self.fail(client_id, done, &e, false);
             Err(e)
         };
-        let transient = match &outcome {
+        let resp = match outcome {
             Err(FetchError::Refused(m)) => {
                 return terminal(format!("the document cannot be fetched: {m}"))
             }
-            Err(FetchError::Transient(m)) => Some(format!("fetching the document failed: {m}")),
-            Ok(r) if r.status >= 500 => {
-                Some(format!("the client's server returned HTTP {}", r.status))
-            }
-            Ok(_) => None,
+            Err(FetchError::Transient(m)) => Err(format!("fetching the document failed: {m}")),
+            Ok(r) if (500..=599).contains(&r.status) => Err(format!(
+                "the client's server returned HTTP {}",
+                r.status
+            )),
+            Ok(r) => Ok(r),
         };
-        if let Some(detail) = transient {
-            let e = refuse(Reason::ClientMetadataUnavailable, detail);
-            self.fail(client_id, now, &e, true);
-            return match stale {
-                Some((m, _)) => Ok(m),
-                None => Err(e),
-            };
-        }
-        let Ok(resp) = outcome else {
-            unreachable!("errors are handled above")
+        let resp = match resp {
+            Ok(r) => r,
+            Err(detail) => {
+                let e = refuse(Reason::ClientMetadataUnavailable, detail);
+                self.fail(client_id, done, &e, true);
+                return match stale {
+                    Some((m, _)) => Ok(m),
+                    None => Err(e),
+                };
+            }
         };
         if resp.status != 200 {
             return terminal(format!(
@@ -1538,7 +1862,7 @@ impl Resolver {
         let metadata = match validate_document(client_id, &resp.body, &self.settings) {
             Ok(m) => m,
             Err(e) => {
-                self.fail(client_id, now, &e, false);
+                self.fail(client_id, done, &e, false);
                 return Err(e);
             }
         };
@@ -1548,16 +1872,6 @@ impl Resolver {
         );
         let mut c = lock(&self.cache);
         c.failures.remove(client_id);
-        if c.entries.len() >= self.max_entries && !c.entries.contains_key(client_id) {
-            let oldest = c
-                .entries
-                .iter()
-                .min_by(|a, b| a.1.fetched_at.total_cmp(&b.1.fetched_at))
-                .map(|(k, _)| k.clone());
-            if let Some(k) = oldest {
-                c.entries.remove(&k);
-            }
-        }
         c.entries.insert(
             client_id.to_string(),
             Entry {
@@ -1576,11 +1890,8 @@ pub use safe::{DnsLookup, SafeFetcher, SafeResolver};
 #[cfg(feature = "reqwest")]
 mod safe {
     use super::*;
-    use crate::keys::HttpResponse;
-    use std::future::Future;
+    use crate::keys::{Fetcher, HttpResponse};
     use std::net::{SocketAddr, ToSocketAddrs};
-    use std::pin::Pin;
-    use std::task::{Context, Poll, Waker};
     use std::time::{Duration, Instant};
 
     /// The address check refused a host (terminal).
@@ -1595,7 +1906,22 @@ mod safe {
 
     impl std::error::Error for Refused {}
 
-    /// A host-name lookup returning every address (A and AAAA).
+    /// A temporary DNS failure (transient).
+    #[derive(Debug)]
+    struct DnsTemporary(String);
+
+    impl std::fmt::Display for DnsTemporary {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for DnsTemporary {}
+
+    /// A host-name lookup returning every address (A and AAAA). It runs on tokio's blocking
+    /// pool. Return an error of kind `TimedOut`, `WouldBlock` or `Interrupted` (or the system's
+    /// "temporary failure in name resolution") for a temporary failure; any other error is
+    /// terminal.
     pub type DnsLookup = Arc<dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync>;
 
     fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
@@ -1605,27 +1931,16 @@ mod safe {
             .collect::<Vec<_>>())
     }
 
-    /// A minimal one-shot channel, so a blocking lookup can run on its own thread.
-    struct Slot<T> {
-        value: Option<T>,
-        waker: Option<Waker>,
+    fn is_temporary_dns(e: &std::io::Error) -> bool {
+        use std::io::ErrorKind as K;
+        matches!(e.kind(), K::TimedOut | K::WouldBlock | K::Interrupted)
+            || e.to_string()
+                .to_ascii_lowercase()
+                .contains("temporary failure")
     }
 
-    struct Receive<T>(Arc<Mutex<Slot<T>>>);
-
-    impl<T> Future for Receive<T> {
-        type Output = T;
-        fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-            let mut s = lock(&self.0);
-            match s.value.take() {
-                Some(v) => Poll::Ready(v),
-                None => {
-                    s.waker = Some(cx.waker().clone());
-                    Poll::Pending
-                }
-            }
-        }
-    }
+    /// Most lookups one resolver runs at once (each holds a blocking-pool thread).
+    const MAX_CONCURRENT_LOOKUPS: usize = 32;
 
     /// The SSRF guard's DNS resolver (design-cimd.md section 4), for `reqwest`.
     ///
@@ -1633,11 +1948,13 @@ mod safe {
     /// `allow_loopback`, and a `localhost` name must then resolve only to loopback addresses);
     /// otherwise returns exactly the checked addresses, so the connection goes to one of them
     /// (no second resolution, no DNS rebinding). IP-literal hosts never reach a resolver; the
-    /// [`SafeFetcher`] checks those itself.
+    /// [`SafeFetcher`] checks those itself. Lookups run on tokio's blocking pool, at most 32 at
+    /// a time per resolver (and its clones); the fetch deadline still bounds the wait.
     #[derive(Clone)]
     pub struct SafeResolver {
         allow_loopback: bool,
         lookup: DnsLookup,
+        permits: Arc<async_lock::Semaphore>,
     }
 
     impl std::fmt::Debug for SafeResolver {
@@ -1649,7 +1966,7 @@ mod safe {
     }
 
     impl SafeResolver {
-        /// The system resolver (`getaddrinfo`, on a separate thread).
+        /// The system resolver (`getaddrinfo`, on tokio's blocking pool).
         pub fn new(allow_loopback: bool) -> Self {
             Self::with_lookup(allow_loopback, Arc::new(system_lookup))
         }
@@ -1659,6 +1976,7 @@ mod safe {
             SafeResolver {
                 allow_loopback,
                 lookup,
+                permits: Arc::new(async_lock::Semaphore::new(MAX_CONCURRENT_LOOKUPS)),
             }
         }
 
@@ -1680,38 +1998,33 @@ mod safe {
         }
     }
 
+    type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
     impl reqwest::dns::Resolve for SafeResolver {
         fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
             let host = name.as_str().to_string();
             let this = self.clone();
             Box::pin(async move {
-                let slot = Arc::new(Mutex::new(Slot {
-                    value: None,
-                    waker: None,
-                }));
-                let tx = slot.clone();
-                let (lookup, h) = (this.lookup.clone(), host.clone());
-                std::thread::Builder::new()
-                    .name("oauth-wag-dns".into())
-                    .spawn(move || {
-                        let r = lookup(&h);
-                        let mut s = lock(&tx);
-                        s.value = Some(r);
-                        if let Some(w) = s.waker.take() {
-                            w.wake();
-                        }
-                    })?;
-                let addrs = Receive(slot).await?;
                 if is_loopback_name(&host.to_ascii_lowercase()) && !this.allow_loopback {
-                    return Err(Box::new(Refused("localhost is never fetched".into()))
-                        as Box<dyn std::error::Error + Send + Sync>);
+                    return Err(Box::new(Refused("localhost is never fetched".into())) as BoxError);
                 }
-                if addrs.is_empty() {
-                    return Err(format!("{host} did not resolve").into());
-                }
-                this.check(&host, &addrs).map_err(|m| {
-                    Box::new(Refused(m)) as Box<dyn std::error::Error + Send + Sync>
+                let permit = this.permits.acquire_arc().await;
+                let (lookup, h) = (this.lookup.clone(), host.clone());
+                let addrs = tokio::task::spawn_blocking(move || {
+                    let _permit = permit; // held until the lookup returns, even if abandoned
+                    lookup(&h)
+                })
+                .await
+                .map_err(|e| Box::new(Refused(format!("DNS lookup failed: {e}"))) as BoxError)?
+                .map_err(|e| {
+                    if is_temporary_dns(&e) {
+                        Box::new(DnsTemporary(e.to_string())) as BoxError
+                    } else {
+                        Box::new(Refused(format!("DNS lookup failed: {e}"))) as BoxError
+                    }
                 })?;
+                this.check(&host, &addrs)
+                    .map_err(|m| Box::new(Refused(m)) as BoxError)?;
                 let out: Vec<SocketAddr> =
                     addrs.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect();
                 Ok(Box::new(out.into_iter()) as reqwest::dns::Addrs)
@@ -1724,10 +2037,16 @@ mod safe {
     /// https only (http for loopback hosts with `allow_loopback`), no userinfo or fragment,
     /// IP-literal hosts checked, names resolved by a [`SafeResolver`]; no proxy (a proxy would
     /// resolve the name itself), no redirects (the 3xx status is returned), no cookies,
-    /// `Accept: application/json`, the body read up to `max_bytes` (more is refused, the stream
-    /// is not read further), and `timeout` as a hard deadline for the whole exchange: reqwest's
-    /// overall timeout runs from connecting until the body is read, and the body stream is also
-    /// bounded by the deadline, so the connection is dropped when it passes.
+    /// `Accept: application/json` and `Accept-Encoding: identity` (compressed responses are
+    /// never decoded, so the size cap counts bytes read from the network), the body read up to
+    /// `max_bytes` (more is refused, the stream is not read further), and `timeout` as a hard
+    /// deadline for the whole exchange: reqwest's overall timeout runs from connecting until the
+    /// body is read, and the body stream is also bounded by the deadline, so the connection is
+    /// dropped when it passes.
+    ///
+    /// Only connection refused/reset, temporary DNS failures and timeouts are
+    /// [`FetchError::Transient`]; everything else (TLS certificate failures, malformed HTTP,
+    /// unclassifiable errors) is [`FetchError::Refused`].
     #[derive(Clone, Debug)]
     pub struct SafeFetcher {
         client: reqwest::Client,
@@ -1748,10 +2067,10 @@ mod safe {
             )
         }
 
-        /// For `jwks_uri` key sets: up to 1 MiB, `fetch_timeout`, `allow_loopback`.
+        /// For `jwks_uri` key sets: `max_jwks_bytes`, `fetch_timeout`, `allow_loopback`.
         pub fn for_keys(settings: &CimdSettings) -> Result<Self, String> {
             Self::with_resolver(
-                crate::keys::MAX_DOCUMENT_BYTES,
+                settings.max_jwks_bytes.max(1) as usize,
                 Duration::from_secs_f64(settings.fetch_timeout.clamp(0.001, 60.0)),
                 settings.allow_loopback,
                 SafeResolver::new(settings.allow_loopback),
@@ -1814,19 +2133,45 @@ mod safe {
             Ok(u)
         }
 
+        /// design-cimd.md section 5: transient only for connection refused/reset, temporary
+        /// DNS failures and timeouts; everything else is terminal.
         fn classify(e: reqwest::Error) -> FetchError {
+            let e = e.without_url();
+            use std::io::ErrorKind as K;
+            let mut transient = e.is_timeout();
+            let detail = e.to_string();
             let mut src: Option<&(dyn std::error::Error + 'static)> = Some(&e);
             while let Some(s) = src {
-                if let Some(r) = s.downcast_ref::<Refused>() {
-                    return FetchError::Refused(r.0.clone());
+                // io::Error::source skips its own payload, so look at that too.
+                let inner = s
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(|io| io.get_ref())
+                    .map(|i| i as &(dyn std::error::Error + 'static));
+                for x in [Some(s), inner].into_iter().flatten() {
+                    if let Some(r) = x.downcast_ref::<Refused>() {
+                        return FetchError::Refused(r.0.clone());
+                    }
+                    if x.downcast_ref::<DnsTemporary>().is_some() {
+                        transient = true;
+                    }
+                }
+                if let Some(io) = s.downcast_ref::<std::io::Error>() {
+                    if matches!(
+                        io.kind(),
+                        K::ConnectionRefused
+                            | K::ConnectionReset
+                            | K::ConnectionAborted
+                            | K::TimedOut
+                    ) {
+                        transient = true;
+                    }
                 }
                 src = s.source();
             }
-            if e.is_timeout() || e.is_connect() || e.is_body() {
-                FetchError::Transient(e.without_url().to_string())
+            if transient {
+                FetchError::Transient(detail)
             } else {
-                // Malformed HTTP and other protocol errors are terminal.
-                FetchError::Refused(format!("bad response: {}", e.without_url()))
+                FetchError::Refused(format!("bad response: {detail}"))
             }
         }
 
@@ -1838,6 +2183,7 @@ mod safe {
                 .client
                 .get(u)
                 .header(reqwest::header::ACCEPT, "application/json")
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
                 .send()
                 .await
                 .map_err(Self::classify)?;

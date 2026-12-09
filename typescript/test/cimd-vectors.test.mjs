@@ -133,8 +133,10 @@ for (const mode of ["authenticator", "function", "urlsearchparams"]) {
           out = e;
         }
         const exp = step.expect;
-        if (exp.ok) assert.equal(out, exp.client_id, `refused: ${out?.message}`);
-        else {
+        if (exp.ok) {
+          assert.ok(!(out instanceof WagError), `refused: ${out?.message}`);
+          assert.deepEqual({ ...out }, { client_id: exp.client_id, authenticated: exp.authenticated });
+        } else {
           assert.ok(out instanceof WagError, `accepted, expected ${exp.reason}`);
           assert.deepEqual([out.reason, out.error], [exp.reason, exp.error]);
         }

@@ -557,16 +557,15 @@ function one(form: ClientAuthForm, name: string): string | null {
 }
 
 export interface ClientAuthenticatorOptions {
-  /** GET for `jwks_uri` (default on Node: the safe fetcher; required on other runtimes). */
+  /** GET for `jwks_uri` (default on Node: the safe fetcher, reading at most `max_jwks_bytes`; required on other runtimes). */
   fetcher?: Fetcher;
   /** Single-use store for assertion `jti` values (in-memory by default). */
   replayStore?: ReplayStore;
   /** Current Unix time in seconds. */
   clock?: () => number;
-  /** `jwks_uri` caching, as WAG key sources. */
-  keyCacheTtl?: number;
+  /** Seconds between `jwks_uri` fetch attempts for one client (refetch on an unknown kid, retries). Default 30. */
   keyRefetchInterval?: number;
-  /** How many clients' `jwks_uri` key sets are cached. */
+  /** How many clients' `jwks_uri` key sets are cached (default: the settings' `max_entries`). */
   maxClients?: number;
 }
 
@@ -574,6 +573,17 @@ export interface AuthenticateOptions {
   now?: number;
   /** Whether the request carried an Authorization header (also read from `form.authorization`). */
   authorization?: boolean;
+}
+
+/**
+ * The outcome of client authentication (design-cimd.md section 8). `authenticated` is true only
+ * for `private_key_jwt` (a credential was verified) and false for a public client (`none`). Pass
+ * `client_id` to an ID-JAG verifier **only when `authenticated` is true** (otherwise pass null:
+ * a public client presenting an ID-JAG is client_auth_required).
+ */
+export interface ClientAuthResult {
+  readonly client_id: string;
+  readonly authenticated: boolean;
 }
 
 function requireFetcher(fetcher: Fetcher | undefined, settings: CimdSettings, maxBytes: number, what: string): Fetcher {
@@ -590,50 +600,209 @@ function requireFetcher(fetcher: Fetcher | undefined, settings: CimdSettings, ma
   return createSafeFetcher({ maxBytes, timeout: settings.fetch_timeout, allowLoopback: settings.allow_loopback });
 }
 
+/**
+ * Call `fetcher` under a hard deadline (the safe fetcher has its own; this bounds injected ones so a
+ * hung fetch cannot hold a single-flight entry forever). Resolves to the response or rejects with
+ * the fetcher's error or a {@link FetchTimeout}.
+ */
+async function fetchWithDeadline(fetcher: Fetcher, url: string, seconds: number): Promise<HttpResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new FetchTimeout()), seconds * 1000 + 1000);
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(() => fetcher(url)), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * When a fetch that started at `now` completed: the clock's time when `now` came from the clock,
+ * else `now` itself (a caller that passes `now` defines the time).
+ */
+function completion(clock: () => number, now: number, clocked: boolean): () => number {
+  return clocked ? () => Math.max(now, clock()) : () => now;
+}
+
+const MAX_CLIENT_KEYS = 16;
+
+/**
+ * A client's key set (inline `jwks` or fetched `jwks_uri`): at most 16 keys and no two with the
+ * same `kid` (design-cimd.md section 8 step 5). Unusable keys are skipped.
+ * @throws Error (message only) when the set is invalid.
+ */
+async function clientKeySet(set: unknown): Promise<PublicKey[]> {
+  if (!isObj(set) || !Array.isArray(set.keys)) throw new Error("not a JWK Set");
+  const items = set.keys as unknown[];
+  if (items.length > MAX_CLIENT_KEYS) throw new Error(`the key set has more than ${MAX_CLIENT_KEYS} keys`);
+  const kids = new Set<string>();
+  for (const k of items) {
+    if (isObj(k) && typeof k.kid === "string") {
+      if (kids.has(k.kid)) throw new Error("the key set has two keys with one kid");
+      kids.add(k.kid);
+    }
+  }
+  return parseJwks(set);
+}
+
+function selectKeys(keys: readonly PublicKey[], kid: string | undefined, alg: string): PublicKey[] | undefined {
+  if (kid === undefined) {
+    const fit = keys.filter((k) => k.fits(alg));
+    return fit.length === 1 ? fit : [];
+  }
+  const named = keys.filter((k) => k.kid === kid);
+  if (named.length === 0) return undefined;
+  return named.filter((k) => k.fits(alg));
+}
+
+function foundKeys(cands: PublicKey[] | undefined, kid: string | undefined): PublicKey[] {
+  if (!cands || cands.length === 0) {
+    const what = kid !== undefined ? `kid ${JSON.stringify(kid.slice(0, 64))}` : "exactly one key for this alg (no kid)";
+    throw refuse("client_assertion_invalid", `the client has no usable key matching ${what}`);
+  }
+  return cands;
+}
+
+/**
+ * The cached key set of one client's `jwks_uri` (design-cimd.md section 8 step 5): cached for
+ * {@link cacheTtl}; refetched (at most once per refetch interval) when stale or for an unknown kid.
+ * A terminal failure drops the keys at once (client_assertion_invalid); a transient one keeps
+ * serving them until `max_cache_ttl` after the last successful fetch (then keys_unavailable).
+ */
+class ClientKeySource {
+  private keys: PublicKey[] | undefined;
+  private fetchedAt = -Infinity;
+  private freshUntil = -Infinity;
+  private attemptedAt: number | undefined;
+  private failure: WagError | undefined;
+  private inflight: Promise<void> | undefined;
+
+  constructor(
+    private readonly uri: string,
+    private readonly settings: CimdSettings,
+    private readonly fetcher: Fetcher,
+    private readonly clock: () => number,
+    private readonly refetchInterval: number,
+  ) {}
+
+  async keysFor(kid: string | undefined, alg: string, now: number, clocked: boolean): Promise<PublicKey[]> {
+    const refresh = () => this.refresh(now, completion(this.clock, now, clocked));
+    if (this.keys !== undefined && now < this.freshUntil) {
+      const cands = selectKeys(this.keys, kid, alg);
+      if (cands !== undefined || !this.mayAttempt(now)) return foundKeys(cands, kid);
+    } else if (this.mayAttempt(now)) {
+      await refresh();
+      return this.usable(kid, alg, now);
+    } else {
+      return this.usable(kid, alg, now);
+    }
+    await refresh(); // a fresh set without this kid: refetch once (rate-limited)
+    return this.usable(kid, alg, now);
+  }
+
+  private usable(kid: string | undefined, alg: string, now: number): PublicKey[] {
+    if (this.keys !== undefined && now < this.fetchedAt + this.settings.max_cache_ttl) return foundKeys(selectKeys(this.keys, kid, alg), kid);
+    this.keys = undefined;
+    throw this.failure ?? refuse("keys_unavailable", "the client's jwks_uri key set is unavailable (retry later)");
+  }
+
+  private mayAttempt(now: number): boolean {
+    return this.attemptedAt === undefined || now - this.attemptedAt >= this.refetchInterval;
+  }
+
+  /** One fetch at a time; concurrent callers share it. Never throws. */
+  private refresh(now: number, done: () => number): Promise<void> {
+    this.inflight ??= this.fetchOnce(now, done).finally(() => (this.inflight = undefined));
+    return this.inflight;
+  }
+
+  private async fetchOnce(now: number, done: () => number): Promise<void> {
+    this.attemptedAt = now;
+    let resp: HttpResponse;
+    try {
+      resp = await fetchWithDeadline(this.fetcher, this.uri, this.settings.fetch_timeout);
+    } catch (e) {
+      const what = `fetching the client's jwks_uri failed (${(e as Error)?.name ?? "error"})`;
+      return isTransientFetchError(e) ? this.transient(what, done()) : this.terminal(what, done());
+    }
+    try {
+      if (!isObj(resp) || !Number.isInteger(resp.status)) return this.terminal("the fetcher returned no HTTP response", done());
+      if (resp.status >= 500) return this.transient(`the client's jwks_uri returned HTTP ${resp.status}`, done());
+      if (resp.status !== 200) return this.terminal(`the client's jwks_uri returned HTTP ${resp.status}`, done());
+      const body = resp.body;
+      if (typeof body !== "string" && !(body instanceof Uint8Array)) return this.terminal("the jwks_uri response has no body", done());
+      const bytes = typeof body === "string" ? utf8.encode(body) : body;
+      if (bytes.length > this.settings.max_jwks_bytes) {
+        return this.terminal(`the jwks_uri key set is larger than ${this.settings.max_jwks_bytes} bytes`, done());
+      }
+      let keys: PublicKey[];
+      try {
+        keys = await clientKeySet(JSON.parse(utf8Strict.decode(bytes)));
+      } catch (e) {
+        return this.terminal(`the jwks_uri key set is invalid: ${e instanceof SyntaxError || e instanceof TypeError ? "not UTF-8 JSON" : (e as Error).message}`, done());
+      }
+      if (keys.length === 0) return this.terminal("the jwks_uri key set has no usable key", done());
+      this.keys = keys;
+      this.failure = undefined;
+      this.fetchedAt = now;
+      this.freshUntil = now + cacheTtl(resp.headers, this.settings);
+      this.attemptedAt = done();
+    } catch (e) {
+      this.terminal(`settling the jwks_uri fetch failed (${(e as Error)?.name ?? "error"})`, done());
+    }
+  }
+
+  private terminal(detail: string, at: number): void {
+    this.keys = undefined; // so that a client can revoke a key
+    this.failure = refuse("client_assertion_invalid", detail);
+    this.attemptedAt = at;
+  }
+
+  private transient(detail: string, at: number): void {
+    this.failure = refuse("keys_unavailable", detail);
+    this.attemptedAt = at;
+  }
+}
+
 /** Authenticates CIMD clients (design-cimd.md section 8). Keys from `jwks_uri` are cached. */
 export class ClientAuthenticator {
   readonly settings: CimdSettings;
   private readonly fetcher: Fetcher;
   private readonly replayStore: ReplayStore;
   private readonly clock: () => number;
-  private readonly ttl: number;
   private readonly interval: number;
   private readonly maxClients: number;
-  private readonly sources = new Map<string, KeySource>();
+  private readonly sources = new Map<string, ClientKeySource>();
+  private readonly inline = new WeakMap<object, Promise<PublicKey[]>>();
 
   /** @throws ConfigError for invalid settings, or without a fetcher outside Node. */
   constructor(settings: CimdSettingsInput | CimdSettings, opts: ClientAuthenticatorOptions = {}) {
     this.settings = cimdSettings(settings);
-    this.fetcher = requireFetcher(opts.fetcher, this.settings, MAX_DOCUMENT_BYTES, "ClientAuthenticator");
+    this.fetcher = requireFetcher(opts.fetcher, this.settings, this.settings.max_jwks_bytes, "ClientAuthenticator");
     this.replayStore = opts.replayStore ?? new MemoryReplayStore();
     if (typeof this.replayStore?.insertIfAbsent !== "function") throw new ConfigError("verifier_invalid", "replayStore must implement insertIfAbsent");
     this.clock = opts.clock ?? (() => Date.now() / 1000);
-    this.ttl = opts.keyCacheTtl ?? 300;
     this.interval = opts.keyRefetchInterval ?? 30;
-    this.maxClients = opts.maxClients ?? 10000;
-    for (const [n, v] of [["keyCacheTtl", this.ttl], ["keyRefetchInterval", this.interval], ["maxClients", this.maxClients]] as const) {
+    this.maxClients = opts.maxClients ?? this.settings.max_entries;
+    for (const [n, v] of [["keyRefetchInterval", this.interval], ["maxClients", this.maxClients]] as const) {
       if (!(Number.isInteger(v) && v >= 1)) throw new ConfigError("verifier_invalid", `${n} must be an integer of at least 1`);
     }
   }
 
   /**
-   * Authenticate a token request's client; resolves to the authenticated `client_id`.
+   * Authenticate a token request's client. Resolves to `{client_id, authenticated}`:
+   * `authenticated` is false for a public client (`none`), which an ID-JAG verifier must not be
+   * given as an authenticated client.
    * @throws WagError (CIMD reasons).
    */
-  async authenticate(form: ClientAuthForm, metadata: ClientMetadata, opts: AuthenticateOptions = {}): Promise<string> {
+  async authenticate(form: ClientAuthForm, metadata: ClientMetadata, opts: AuthenticateOptions = {}): Promise<ClientAuthResult> {
+    const clocked = opts.now === undefined;
     const now = opts.now ?? this.clock();
     const pending = this.beforeKeys(form, metadata, opts.authorization);
-    if (pending === null) return metadata.client_id;
-    const { parsed, alg, kid, source } = pending;
-    let keys: PublicKey[];
-    try {
-      keys = await source.keysFor(kid, alg, now, this.fetcher);
-    } catch (e) {
-      if (e instanceof JoseError) {
-        throw e.reason === "keys_unavailable" ? refuse("keys_unavailable", e.detail) : refuse("client_assertion_invalid", e.detail);
-      }
-      throw e;
-    }
+    if (pending === null) return Object.freeze({ client_id: metadata.client_id, authenticated: false });
+    const { parsed, alg, kid } = pending;
+    const keys = await this.keysFor(metadata, kid, alg, now, clocked);
     const [key, ttl] = await this.afterKeys(form, metadata, parsed, alg, keys, now);
     let inserted: boolean;
     try {
@@ -642,18 +811,32 @@ export class ClientAuthenticator {
       throw refuse("replay_unavailable", `replay store failed (${(e as Error)?.name ?? "error"})`);
     }
     if (!inserted) throw refuse("client_assertion_replay", "this client assertion's jti was already used");
-    return metadata.client_id;
+    return Object.freeze({ client_id: metadata.client_id, authenticated: true });
   }
 
-  private source(metadata: ClientMetadata): KeySource {
+  private async keysFor(metadata: ClientMetadata, kid: string | undefined, alg: string, now: number, clocked: boolean): Promise<PublicKey[]> {
     if (metadata.jwks_uri === undefined) {
-      const jwks = isObj(metadata.jwks) && Array.isArray(metadata.jwks.keys) ? metadata.jwks : { keys: [] };
-      return new KeySource({ issuer: metadata.client_id, jwks }, 1, 1);
+      let p = this.inline.get(metadata);
+      if (p === undefined) {
+        p = clientKeySet(metadata.jwks);
+        this.inline.set(metadata, p);
+      }
+      let keys: PublicKey[];
+      try {
+        keys = await p;
+      } catch (e) {
+        throw refuse("client_assertion_invalid", `the client's jwks is invalid: ${(e as Error).message}`);
+      }
+      return foundKeys(selectKeys(keys, kid, alg), kid);
     }
-    const k = `${metadata.client_id}\u0000${metadata.jwks_uri}`;
+    return this.source(metadata.client_id, metadata.jwks_uri).keysFor(kid, alg, now, clocked);
+  }
+
+  private source(clientId: string, jwksUri: string): ClientKeySource {
+    const k = `${clientId}\u0000${jwksUri}`;
     let src = this.sources.get(k);
     if (src === undefined) {
-      src = new KeySource({ issuer: metadata.client_id, jwks_uri: metadata.jwks_uri }, this.ttl, this.interval);
+      src = new ClientKeySource(jwksUri, this.settings, this.fetcher, this.clock, this.interval);
       while (this.sources.size >= this.maxClients) this.sources.delete(this.sources.keys().next().value!);
     } else {
       this.sources.delete(k); // move to the end (LRU)
@@ -666,7 +849,7 @@ export class ClientAuthenticator {
     form: ClientAuthForm,
     metadata: ClientMetadata,
     authorizationOpt: boolean | undefined,
-  ): { parsed: ParsedJws; alg: Alg; kid: string | undefined; source: KeySource } | null {
+  ): { parsed: ParsedJws; alg: Alg; kid: string | undefined } | null {
     const paramClient = one(form, "client_id");
     const assertionType = one(form, "client_assertion_type");
     const assertion = one(form, "client_assertion");
@@ -697,7 +880,7 @@ export class ClientAuthenticator {
     if (!isSupportedAlg(alg) || has(h, "crit")) throw refuse(invalid, "alg is not allowed, or crit is present"); // 4
     const kid = h.kid;
     if (has(h, "kid") && (typeof kid !== "string" || kid.length === 0)) throw refuse(invalid, "kid must be a non-empty string");
-    return { parsed, alg, kid: kid as string | undefined, source: this.source(metadata) }; // 5: keys
+    return { parsed, alg, kid: kid as string | undefined }; // 5: keys
   }
 
   private async afterKeys(
@@ -760,7 +943,7 @@ export function authenticateClient(
   metadata: ClientMetadata,
   settings: CimdSettingsInput | CimdSettings,
   opts: AuthenticateClientOptions = {},
-): Promise<string> {
+): Promise<ClientAuthResult> {
   const { fetcher, replayStore, ...rest } = opts;
   return new ClientAuthenticator(settings, { fetcher, replayStore }).authenticate(form, metadata, rest);
 }
@@ -774,6 +957,7 @@ interface Entry {
 }
 
 interface Failure {
+  /** When the failed fetch completed. */
   at: number;
   error: WagError;
   transient: boolean;
@@ -782,14 +966,13 @@ interface Failure {
 export interface ResolverOptions {
   /**
    * GET for documents. Default on Node: {@link createSafeFetcher} configured from the settings.
-   * Required on Deno, Bun and edge runtimes. Throw {@link FetchRefused} for terminal refusals;
-   * any other rejection is treated as a transient network failure.
+   * Required on Deno, Bun and edge runtimes. Throw {@link FetchUnavailable} (or a `TimeoutError`)
+   * for transient failures: refused or reset connections, temporary DNS failures, timeouts. Any
+   * other rejection, {@link FetchRefused} included, is terminal (design-cimd.md section 5).
    */
   fetcher?: Fetcher;
   /** Current Unix time in seconds. */
   clock?: () => number;
-  /** Maximum cached documents (and remembered failures). */
-  maxEntries?: number;
 }
 
 /**
@@ -798,17 +981,18 @@ export interface ResolverOptions {
  * - `client_id` is checked ({@link checkClientId}) before any fetch;
  * - a valid document is cached for {@link cacheTtl} seconds; errors and invalid documents are
  *   never cached as documents (a terminal failure also drops the cached document);
- * - a transient failure (network error, timeout, 5xx) while refreshing keeps serving the cached
- *   document until `max_cache_ttl` after it was fetched;
+ * - a transient failure (refused/reset connection, temporary DNS failure, timeout, 5xx) while
+ *   refreshing keeps serving the cached document until `max_cache_ttl` after it was fetched;
  * - after a failed fetch, the same client_id is not fetched again for `min_fetch_interval`
- *   seconds: requests in between fail with the same reason (or get the stale document);
- * - concurrent resolutions of one client_id share one fetch.
+ *   seconds from when the failure completed: requests in between fail with the same reason (or
+ *   get the stale document);
+ * - concurrent resolutions of one client_id share one fetch;
+ * - at most `max_entries` documents and `max_entries` failures are remembered (oldest evicted).
  */
 export class Resolver {
   readonly settings: CimdSettings;
   private readonly fetcher: Fetcher;
   private readonly clock: () => number;
-  private readonly maxEntries: number;
   private readonly cache = new Map<string, Entry>();
   private readonly failures = new Map<string, Failure>();
   private readonly inflight = new Map<string, Promise<ClientMetadata>>();
@@ -818,8 +1002,6 @@ export class Resolver {
     this.settings = cimdSettings(settings);
     this.fetcher = requireFetcher(opts.fetcher, this.settings, this.settings.max_document_bytes, "Resolver");
     this.clock = opts.clock ?? (() => Date.now() / 1000);
-    this.maxEntries = opts.maxEntries ?? 10000;
-    if (!(Number.isInteger(this.maxEntries) && this.maxEntries >= 1)) throw new ConfigError("verifier_invalid", "maxEntries must be a positive integer");
   }
 
   /** The validated metadata for `clientId`. Rejects with WagError. */
@@ -829,13 +1011,13 @@ export class Resolver {
     const entry = this.cache.get(clientId);
     if (entry !== undefined && now < entry.freshUntil) return entry.metadata;
     const failed = this.failures.get(clientId);
-    if (failed !== undefined && now >= failed.at && now - failed.at < this.settings.min_fetch_interval) {
+    if (failed !== undefined && now - failed.at < this.settings.min_fetch_interval) {
       if (failed.transient && this.usableStale(entry, now)) return entry!.metadata;
       throw failed.error;
     }
     let p = this.inflight.get(clientId);
     if (p === undefined) {
-      p = this.fetchAndSettle(clientId, now).finally(() => this.inflight.delete(clientId));
+      p = this.fetchAndSettle(clientId, now, completion(this.clock, now, opts.now === undefined)).finally(() => this.inflight.delete(clientId));
       this.inflight.set(clientId, p);
     }
     return p;
@@ -851,52 +1033,64 @@ export class Resolver {
     return entry !== undefined && now < entry.fetchedAt + this.settings.max_cache_ttl;
   }
 
+  /** Insert at the end; evict the oldest entries beyond max_entries (O(1) each, never all at once). */
   private remember<K, V>(map: Map<K, V>, key: K, value: V): void {
     map.delete(key);
     map.set(key, value);
-    while (map.size > this.maxEntries) map.delete(map.keys().next().value as K);
+    while (map.size > this.settings.max_entries) map.delete(map.keys().next().value as K);
   }
 
-  private fail(clientId: string, now: number, error: WagError, transient: boolean): WagError {
+  private fail(clientId: string, at: number, error: WagError, transient: boolean): WagError {
     if (!transient) this.cache.delete(clientId);
-    this.remember(this.failures, clientId, { at: now, error, transient });
+    this.remember(this.failures, clientId, { at, error, transient });
     return error;
   }
 
-  private async fetchAndSettle(clientId: string, now: number): Promise<ClientMetadata> {
+  private async fetchAndSettle(clientId: string, now: number, done: () => number): Promise<ClientMetadata> {
+    try {
+      return await this.settle(clientId, now, done);
+    } catch (e) {
+      if (e instanceof WagError) throw e;
+      // Anything unexpected is still a failure, so min_fetch_interval applies.
+      throw this.fail(clientId, done(), refuse("client_metadata_invalid", `resolving the document failed (${(e as Error)?.name ?? "error"})`), false);
+    }
+  }
+
+  private async settle(clientId: string, now: number, done: () => number): Promise<ClientMetadata> {
     let outcome: HttpResponse | undefined;
     let thrown: unknown;
     try {
-      outcome = await this.fetcher(clientId);
+      outcome = await fetchWithDeadline(this.fetcher, clientId, this.settings.fetch_timeout);
     } catch (e) {
       thrown = e;
     }
     let transient: string | undefined;
     if (outcome === undefined) {
-      if (thrown instanceof FetchRefused || (thrown as Error)?.name === "FetchRefused") {
-        throw this.fail(clientId, now, refuse("client_metadata_invalid", `the document cannot be fetched: ${(thrown as Error).message}`), false);
+      if (!isTransientFetchError(thrown)) {
+        const why = thrown instanceof Error ? thrown.message : "unknown error";
+        throw this.fail(clientId, done(), refuse("client_metadata_invalid", `the document cannot be fetched: ${why}`), false);
       }
       transient = `fetching the document failed (${(thrown as Error)?.name ?? "error"})`;
-    } else if (!(typeof outcome === "object" && Number.isInteger(outcome.status))) {
-      throw this.fail(clientId, now, refuse("client_metadata_invalid", "the fetcher returned no HTTP response"), false);
+    } else if (!(isObj(outcome) && Number.isInteger(outcome.status))) {
+      throw this.fail(clientId, done(), refuse("client_metadata_invalid", "the fetcher returned no HTTP response"), false);
     } else if (outcome.status >= 500) {
       transient = `the client's server returned HTTP ${outcome.status}`;
     }
     if (transient !== undefined) {
-      const error = this.fail(clientId, now, refuse("client_metadata_unavailable", transient), true);
+      const error = this.fail(clientId, done(), refuse("client_metadata_unavailable", transient), true);
       const entry = this.cache.get(clientId);
       if (this.usableStale(entry, now)) return entry!.metadata;
       throw error;
     }
     const resp = outcome!;
     if (resp.status !== 200) {
-      throw this.fail(clientId, now, refuse("client_metadata_invalid", `fetching the document returned HTTP ${resp.status}`), false);
+      throw this.fail(clientId, done(), refuse("client_metadata_invalid", `fetching the document returned HTTP ${resp.status}`), false);
     }
     let metadata: ClientMetadata;
     try {
       metadata = validateDocument(clientId, resp.body, this.settings);
     } catch (e) {
-      if (e instanceof WagError) throw this.fail(clientId, now, e, false);
+      if (e instanceof WagError) throw this.fail(clientId, done(), e, false);
       throw e;
     }
     this.failures.delete(clientId);

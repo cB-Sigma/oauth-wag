@@ -17,8 +17,8 @@ struct FakeHttp {
     calls: Mutex<HashMap<String, usize>>,
 }
 
-impl Fetcher for FakeHttp {
-    fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
+impl MetadataFetcher for FakeHttp {
+    fn fetch<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
         Box::pin(async move {
             let n = {
                 let mut c = self.calls.lock().unwrap();
@@ -30,15 +30,25 @@ impl Fetcher for FakeHttp {
                 .routes
                 .get(url)
                 .and_then(Value::as_array)
-                .ok_or_else(|| format!("unexpected fetch {url}"))?;
+                .ok_or_else(|| FetchError::Refused(format!("unexpected fetch {url}")))?;
             let r = &seq[n.min(seq.len()) - 1];
             let body = match (r.get("json"), r.get("body")) {
                 (Some(j), _) => serde_json::to_vec(j).unwrap(),
                 (None, Some(b)) => b.as_str().unwrap_or("").as_bytes().to_vec(),
                 _ => Vec::new(),
             };
-            Ok(HttpResponse {
+            let headers = r
+                .get("headers")
+                .and_then(Value::as_object)
+                .map(|h| {
+                    h.iter()
+                        .map(|(k, v)| (k.to_ascii_lowercase(), v.as_str().unwrap().to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(MetadataResponse {
                 status: r["status"].as_u64().unwrap() as u16,
+                headers,
                 body,
             })
         })
@@ -288,8 +298,9 @@ async fn run_assertion_case(v: &Value, case: &Value, mode: Mode) -> Result<(), S
         };
         let exp = &step["expect"];
         match (exp["ok"].as_bool().unwrap(), out) {
-            (true, Ok(c)) if c == exp["client_id"] => {}
-            (true, Ok(c)) => return Err(format!("step {i}: client {c}")),
+            (true, Ok(c))
+                if c.client_id == exp["client_id"] && exp["authenticated"] == c.authenticated => {}
+            (true, Ok(c)) => return Err(format!("step {i}: got {c:?}")),
             (true, Err(e)) => return Err(format!("step {i}: refused {e}")),
             (false, Ok(_)) => {
                 return Err(format!("step {i}: accepted, expected {}", exp["reason"]))
