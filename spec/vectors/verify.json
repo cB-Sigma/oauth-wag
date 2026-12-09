@@ -17025,6 +17025,364 @@
       ]
     },
     {
+      "id": "json-noncharacter",
+      "description": "Unicode noncharacters are not I-JSON.",
+      "tags": [
+        "json"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6ImhlbHBlciBcdWZmZmYifQ.vHbfiI1asT_5aLJBy81pcowVTZL0NoEmlaPEolfmd4HpRrb8OixuPues7opc2TOULbIUHbhV1BhWp2OUpYnT8A"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "malformed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "scope-grant-claim-spaces-only",
+      "description": "A grant scope claim of only spaces has no tokens: it neither restricts the request nor is requested.",
+      "tags": [
+        "scope",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIiLCJzY29wZSI6IiAgICJ9.QeX2UdqtbMES6r5WoKFDx6_egegHWWT9ygWxzAI-qppfMXV0fr7PP6PTidGuV_bDq0Oru_58AAuAh6PlAJRHbQ",
+            "scope": "comments:write"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "comments:write"
+          }
+        },
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiJqMiIsIm5pY2tuYW1lIjoiRGF0YWJhc2UgTWlncmF0aW9uIGhlbHBlciIsInNjb3BlIjoiICAgIn0.LKHL52f_rNCa4MQGEqe74-TTrD6BCaqaxOY4h1AEdA7v-FkRfJrGRA_3sDmvhpcQBTS6XeuaQVijVlqHoVsSgg"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
+      "id": "discovery-rfc8414-trailing-slash",
+      "description": "RFC 8414 3.1: one terminating slash of the issuer path is removed.",
+      "tags": [
+        "fetch",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com/t1/",
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "discovery": "oauth"
+        }
+      ],
+      "http": {
+        "https://wip.example.com/.well-known/oauth-authorization-server/t1": [
+          {
+            "status": 200,
+            "json": {
+              "issuer": "https://wip.example.com/t1/",
+              "jwks_uri": "https://wip.example.com/jwks.json"
+            }
+          }
+        ],
+        "https://wip.example.com/jwks.json": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "EC",
+                  "crv": "P-256",
+                  "kid": "wip-es256-1",
+                  "alg": "ES256",
+                  "use": "sig",
+                  "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                  "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbS90MS8iLCJzdWIiOiJhZ2VudC83ZjNkOWFzMyIsImF1ZCI6Imh0dHBzOi8vYXMuZXhhbXBsZS5jb20iLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTgxMCwianRpIjoiN2QwZjVhMmItOTNjOC00ZjBlLTljMzMtMWI2YTBlNmQ1ZjEwIiwibmlja25hbWUiOiJEYXRhYmFzZSBNaWdyYXRpb24gaGVscGVyIn0.YqYcbT6s8eMOjVlFGefO6EU4isNvqiCUBj3t1lMuP4BfpEg-k2oMvr9UrMAWjO2cBDgjD-ZwFBBJ1cjA9rv0jw"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com/t1/",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ],
+      "expect_fetches": {
+        "https://wip.example.com/.well-known/oauth-authorization-server/t1": 1
+      }
+    },
+    {
+      "id": "jwks-uri-with-query",
+      "description": "A jwks_uri may carry a query string.",
+      "tags": [
+        "fetch",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "jwks_uri": "https://wip.example.com/jwks.json?v=2"
+        }
+      ],
+      "http": {
+        "https://wip.example.com/jwks.json?v=2": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "EC",
+                  "crv": "P-256",
+                  "kid": "wip-es256-1",
+                  "alg": "ES256",
+                  "use": "sig",
+                  "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                  "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.FCsAztOLMrdpJBrOqo1wecDpaC6kY1lvQ6fgqG_VM70XHPi2gSzRYiSoBo6GdVDQQLdZrJqRPcYYDRNPgEfKGw"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
+      "id": "config-aud-tenants-empty",
+      "description": "An empty aud_tenants list is a mistake, not 'not configured'.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "aud_tenants": []
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
       "id": "scope-tab-is-not-a-separator",
       "description": "Only U+0020 separates scopes.",
       "tags": [
@@ -17469,6 +17827,39 @@
       "expect_config_error": "keys_missing"
     },
     {
+      "id": "config-jwks-uri-fragment",
+      "description": "jwks_uri has no fragment.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "jwks_uri": "https://wip.example.com/jwks.json#x"
+        }
+      ],
+      "http": {},
+      "expect_config_error": "keys_missing"
+    },
+    {
       "id": "config-jwks-uri-http",
       "description": "jwks_uri must be https.",
       "tags": [
@@ -17886,7 +18277,7 @@
         {
           "id": "ct",
           "profile": "claude_tag",
-          "issuer": "https://evil.example",
+          "issuer": "https://evil.example/agents",
           "tenant": {
             "claim": "tenant",
             "value": "org_01Hx7rQkPzT9sN3mVbJw2eYd"

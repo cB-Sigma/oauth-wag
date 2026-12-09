@@ -13,7 +13,12 @@ WAG_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:wag"
 
 
 def _append(values: Any, item: str) -> list[Any]:
-    out = list(values) if isinstance(values, (list, tuple)) else []
+    if isinstance(values, str):
+        out: list[Any] = [values]
+    elif isinstance(values, (list, tuple)):
+        out = list(values)
+    else:
+        out = []
     if item not in out:
         out.append(item)
     return out

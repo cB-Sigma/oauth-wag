@@ -54,7 +54,7 @@ class _Pending:
     source: KeySource
 
 
-@dataclass
+@dataclass(frozen=True)
 class Verifier:
     """Verifies Workload Authorization Grants presented at a token endpoint.
 
@@ -111,10 +111,14 @@ class Verifier:
                 raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
         regs = tuple(r.normalized() for r in self.registrations)
         check_unambiguous(regs)
-        self._regs = regs
-        self._sources = {r.id: KeySource(r, self.key_cache_ttl, self.key_refetch_interval) for r in regs}
+        put = object.__setattr__
+        put(self, "registrations", regs)
+        put(self, "_regs", regs)
+        put(self, "_sources", {r.id: KeySource(r, self.key_cache_ttl, self.key_refetch_interval) for r in regs})
         if self.replay_store is None:
-            self.replay_store = MemoryReplayStore()
+            put(self, "replay_store", MemoryReplayStore())
+        elif not isinstance(self.replay_store, (ReplayStore, AsyncReplayStore)):
+            raise ConfigError("verifier_invalid", "replay_store has neither insert_if_absent nor ainsert_if_absent")
 
     @classmethod
     def from_config(
@@ -122,6 +126,8 @@ class Verifier:
     ) -> Verifier:
         """Build from the JSON shape used by the test vectors (and config files)."""
         v = dict(verifier)
+        if not isinstance(v.get("issuer"), str):
+            raise ConfigError("issuer_invalid", "verifier issuer is required")
         return cls(
             issuer=v["issuer"],
             token_endpoint=v.get("token_endpoint"),
@@ -139,7 +145,13 @@ class Verifier:
     def verify(
         self, assertion: str, *, resource: str | None = None, scope: str | None = None, now: float | None = None
     ) -> VerifiedGrant:
-        """Verify a grant from a token request. Raises :class:`WagError` on refusal."""
+        """Verify a grant from a token request. Raises :class:`WagError` on refusal.
+
+        Exceptions raised by a policy ``check`` callback propagate unchanged.
+        Raises TypeError if the replay store is async-only (use :meth:`averify`).
+        """
+        if not isinstance(self.replay_store, ReplayStore):
+            raise TypeError("the replay store is async-only; use averify()")
         t = self.clock() if now is None else now
         try:
             pending = self._before_keys(assertion)

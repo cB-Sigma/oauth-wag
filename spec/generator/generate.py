@@ -1059,6 +1059,25 @@ def build_revision_cases() -> None:
          registrations=[reg(id="ma", issuer=MA_ISSUER, jwks=None, discovery="openid", policy=ma_policy)],
          http=copy.deepcopy(ma_http), tags=("anthropic",))
 
+    case("json-noncharacter", "Unicode noncharacters are not I-JSON.",
+         step(compact_raw(hdr, body.replace('"Database Migration helper"', '"helper \\uffff"').encode(), K1),
+              fail("malformed")), tags=("json",))
+    case("scope-grant-claim-spaces-only", "A grant scope claim of only spaces has no tokens: it neither "
+         "restricts the request nor is requested.",
+         [step(tok(claims(scope="   ")), ok(scope="comments:write"), scope="comments:write"),
+          step(tok(claims(scope="   ", jti="j2")), ok(scope="tickets:read"))], tags=("scope", "accept"))
+    d8414s = WIP + "/.well-known/oauth-authorization-server/t1"
+    case("discovery-rfc8414-trailing-slash", "RFC 8414 3.1: one terminating slash of the issuer path is removed.",
+         step(tok(claims(iss=WIP + "/t1/")), ok(issuer=WIP + "/t1/")),
+         registrations=[reg(issuer=WIP + "/t1/", jwks=None, discovery="oauth")],
+         http={d8414s: [resp({"issuer": WIP + "/t1/", "jwks_uri": WIP_JWKS})], WIP_JWKS: [resp(jwks(K1))]},
+         expect_fetches={d8414s: 1}, tags=("fetch", "accept"))
+    case("jwks-uri-with-query", "A jwks_uri may carry a query string.", step(good, ok()),
+         registrations=[reg(jwks=None, jwks_uri=WIP_JWKS + "?v=2")],
+         http={WIP_JWKS + "?v=2": [resp(jwks(K1))]}, tags=("fetch", "accept"))
+    config_case("config-aud-tenants-empty", "An empty aud_tenants list is a mistake, not 'not configured'.",
+                [reg(aud_tenants=[])], "policy_invalid")
+
     # ---- scope details ------------------------------------------------------------------
     case("scope-tab-is-not-a-separator", "Only U+0020 separates scopes.",
          step(good, fail("scope_not_allowed"), scope="tickets:read\tcomments:write"), tags=("scope",))
@@ -1081,6 +1100,8 @@ def build_revision_cases() -> None:
     config_case("config-two-key-sources", "Two key sources.", [reg(jwks_uri=WIP_JWKS)], "keys_missing")
     config_case("config-empty-jwks", "An inline JWK Set with no usable key.", [reg(jwks={"keys": []})],
                 "keys_missing")
+    config_case("config-jwks-uri-fragment", "jwks_uri has no fragment.",
+                [reg(jwks=None, jwks_uri=WIP_JWKS + "#x")], "keys_missing")
     config_case("config-jwks-uri-http", "jwks_uri must be https.", [reg(jwks=None, jwks_uri="http://wip.example.com/j")],
                 "keys_missing")
     config_case("config-empty-algorithms", "Empty algorithm allow-list.", [reg(algorithms=[])], "alg_forbidden")
@@ -1097,7 +1118,7 @@ def build_revision_cases() -> None:
     config_case("config-default-scope-not-allowed", "default_scope must be within scopes.",
                 [reg(policy={"subject_prefix": "agent/", "scopes": ["a"], "default_scope": "b"})], "policy_invalid")
     config_case("config-claude-tag-with-issuer", "The Claude Tag profile fixes the issuer and keys itself.",
-                [{"id": "ct", "profile": "claude_tag", "issuer": "https://evil.example",
+                [{"id": "ct", "profile": "claude_tag", "issuer": "https://evil.example/agents",
                   "tenant": {"claim": "tenant", "value": CT_ORG}, "policy": {"scopes": ["a"]}}], "policy_invalid")
     config_case("config-claude-tag-with-jwks", "The Claude Tag profile fixes the keys itself.",
                 [{"id": "ct", "profile": "claude_tag", "jwks": jwks(ATTACKER),
