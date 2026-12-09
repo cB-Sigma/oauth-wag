@@ -892,8 +892,9 @@ pub fn validate_document(
     })
 }
 
-/// `http://127.0.0.1[:port]rest` or `http://[::1][:port]rest` without the port.
-fn without_loopback_port(uri: &str) -> Option<String> {
+/// For `http://127.0.0.1[:port]rest` or `http://[::1][:port]rest`: the host and the
+/// rest without the port (compared as parts; no URL is rebuilt).
+fn without_loopback_port(uri: &str) -> Option<(&'static str, &str)> {
     let rest = uri.strip_prefix("http://")?;
     let host = ["127.0.0.1", "[::1]"]
         .into_iter()
@@ -906,7 +907,7 @@ fn without_loopback_port(uri: &str) -> Option<String> {
         }
         after = &p[d..];
     }
-    (after.is_empty() || after.starts_with(['/', '?'])).then(|| format!("http://{host}{after}"))
+    (after.is_empty() || after.starts_with(['/', '?'])).then_some((host, after))
 }
 
 /// Simple string comparison, except that `http` loopback IP redirect URIs (`127.0.0.1`,
@@ -920,7 +921,7 @@ pub fn matches_redirect_uri<S: AsRef<str>>(redirect_uris: &[S], uri: &str) -> bo
     };
     redirect_uris
         .iter()
-        .any(|r| without_loopback_port(r.as_ref()).as_deref() == Some(loose.as_str()))
+        .any(|r| without_loopback_port(r.as_ref()) == Some(loose))
 }
 
 /// Seconds a valid document may be cached (design-cimd.md section 7).
