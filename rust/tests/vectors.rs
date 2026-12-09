@@ -288,7 +288,7 @@ async fn sign_vectors() {
 
 fn base64url(s: &str) -> Vec<u8> {
     let mut t = s.replace('-', "+").replace('_', "/");
-    while t.len() % 4 != 0 {
+    while !t.len().is_multiple_of(4) {
         t.push('=');
     }
     // minimal standard base64 decoder for tests
