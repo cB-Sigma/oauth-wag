@@ -537,6 +537,7 @@ def test_fetcher_tls_pins_address_and_verifies_the_hostname(
 ) -> None:
     cert, key = _tls_files(tmp_path, cert_name)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert, key)
     server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
     port = server.server_address[1]
@@ -770,6 +771,7 @@ def test_resolver_error_classification(error: Exception, reason: str) -> None:
 def test_resolver_tls_certificate_failure_is_terminal(server: ThreadingHTTPServer, tmp_path: Path) -> None:
     cert, key = _tls_files(tmp_path, "other.example.com")
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert, key)
     server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
     port = server.server_address[1]

@@ -1151,7 +1151,10 @@ class SafeFetcher:
         self.timeout = timeout
         self.allow_loopback = allow_loopback
         self.resolve = resolve
-        self.ssl_context = ssl_context or ssl.create_default_context()
+        if ssl_context is None:
+            ssl_context = ssl.create_default_context()
+            ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.ssl_context = ssl_context
 
     def __call__(self, url: str) -> HttpResponse:
         parts = urlsplit(url)
