@@ -1,2 +1,2 @@
-cryptography>=44
+cryptography>=51.0.1
 jsonschema>=4.18
