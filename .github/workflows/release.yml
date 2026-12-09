@@ -1,0 +1,184 @@
+name: Release
+
+# Publishes the oauth-wag packages and creates the GitHub release (and its tag).
+#
+# Run it from the Actions tab: Release -> "Run workflow" on main, with `targets`
+# naming the registries (default "pypi,npm,crates"). All packages share one
+# version: python/pyproject.toml, typescript/package.json and rust/Cargo.toml
+# must agree. The tag vX.Y.Z and the GitHub release are created only by a run
+# that includes pypi, after the PyPI upload succeeded (a PyPI release cannot be
+# redone). Each registry job is independent and skips a version that is
+# already published.
+#
+# Secrets (never printed):
+#   PYPI_API_TOKEN        required for pypi (an account-wide token for the first upload of a new project)
+#   NPM_TOKEN             optional; the npm job is skipped without it
+#   CARGO_REGISTRY_TOKEN  optional; the crates.io job is skipped without it
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Comma-separated registries: pypi, npm, crates. The GitHub release (and tag) is created only when pypi is included."
+        type: string
+        default: "pypi,npm,crates"
+
+permissions:
+  contents: read
+
+jobs:
+  meta:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the version
+        id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' python/pyproject.toml | head -1)"
+          test -n "$version"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "version: ${version}"
+      - name: Every package carries the same version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          grep -q "\"version\": \"$VERSION\"" typescript/package.json
+          grep -q "^__version__ = \"$VERSION\"" python/src/oauth_wag/__init__.py
+          if [ -f rust/Cargo.toml ]; then grep -q "^version = \"$VERSION\"" rust/Cargo.toml; fi
+      - name: Must run on main
+        run: test "${GITHUB_REF}" = "refs/heads/main" || { echo "run the release from main"; exit 1; }
+      - name: Refuse to release a version that already has a release
+        if: contains(inputs.targets, 'pypi')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release v${{ steps.version.outputs.version }} already exists; bump the version first"; exit 1
+          fi
+
+  python-dist:
+    name: build and test the Python package
+    needs: meta
+    if: contains(inputs.targets, 'pypi')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build
+        working-directory: python
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Test the built wheel against the shared vectors
+        working-directory: python
+        run: |
+          python -m pip install dist/*.whl pytest
+          rm -rf src   # make sure the installed wheel is what gets tested
+          python -m pytest -q -p no:asyncio tests/test_vectors.py tests/test_api.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: python/dist/*
+
+  pypi:
+    name: publish to PyPI
+    needs: [meta, python-dist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
+
+  npm:
+    name: publish to npm
+    needs: meta
+    if: contains(inputs.targets, 'npm')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # npm provenance
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - name: Skip notice
+        if: env.NODE_AUTH_TOKEN == ''
+        working-directory: .
+        run: echo "NPM_TOKEN is not set; skipping npm."
+      - uses: actions/checkout@v7
+        if: env.NODE_AUTH_TOKEN != ''
+      - uses: actions/setup-node@v7
+        if: env.NODE_AUTH_TOKEN != ''
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Build, test and publish
+        if: env.NODE_AUTH_TOKEN != ''
+        run: |
+          npm ci
+          npm test
+          if npm view "oauth-wag@$VERSION" version > /dev/null 2>&1; then
+            echo "oauth-wag $VERSION is already on npm"
+          else
+            npm publish --access public --provenance
+          fi
+
+  crates:
+    name: publish to crates.io
+    needs: meta
+    if: contains(inputs.targets, 'crates')
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - name: Skip notice
+        if: env.CARGO_REGISTRY_TOKEN == ''
+        run: echo "CARGO_REGISTRY_TOKEN is not set; skipping crates.io."
+      - uses: actions/checkout@v7
+        if: env.CARGO_REGISTRY_TOKEN != ''
+      - name: Test and publish
+        if: env.CARGO_REGISTRY_TOKEN != ''
+        run: |
+          if [ ! -f rust/Cargo.toml ]; then echo "no Rust crate yet; skipping"; exit 0; fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cd rust
+          cargo test --locked
+          if curl -sf -A "oauth-wag-release (github.com/cB-Sigma/oauth-wag)" "https://crates.io/api/v1/crates/oauth-wag/$VERSION" > /dev/null; then
+            echo "oauth-wag $VERSION is already on crates.io"
+          else
+            cargo publish --locked
+          fi
+
+  release:
+    name: GitHub release and tag
+    needs: [meta, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creates the tag and the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist/
+      - name: Create the release (and the tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "oauth-wag $VERSION" --generate-notes dist/*
