@@ -12,7 +12,7 @@ and in private beta
 ([by request](https://claude.com/form/workload-authorization-grants)) in
 [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants),
 hosted and self-hosted.
-WAG is being standardised at the IETF as
+WAG is described in an individual Internet-Draft at the IETF,
 [draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant),
 co-authored by people from Anthropic, OpenAI, Okta, Ping Identity and Defakto.
 

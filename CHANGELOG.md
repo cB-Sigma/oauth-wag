@@ -1,6 +1,10 @@
 # Changelog
 
-Each `## X.Y.Z` section is the top of that version's GitHub release notes: the release workflow puts it above GitHub's generated list of pull requests, and refuses to release a version without a section here.
+Each `## X.Y.Z` section is the top of that version's GitHub release notes: the release workflow puts it above GitHub's generated list of pull requests, and refuses to release a version without a section here. Collect changes under `## Unreleased` and rename it when releasing.
+
+## Unreleased
+
+Docs: WAG is described as an individual Internet-Draft at the IETF (draft-carleton-workload-authz-grant), not as being standardised; the draft itself says it has no formal standing.
 
 ## 0.2.0
 
