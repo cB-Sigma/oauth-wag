@@ -48,6 +48,7 @@ def settings(**over: Any) -> dict[str, Any]:
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
         "max_entries": 10000,
+        "max_jwks_bytes": 16384,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": False,
@@ -105,6 +106,15 @@ def client_id_cases() -> list[dict[str, Any]]:
     c("https://[fd00::1]/client", "client_id_invalid", "IPv6 unique-local literal.")
     c("https://[::ffff:10.0.0.1]/client", "client_id_invalid", "IPv4-mapped private address.")
     c("https://93.184.215.14/client", "ok", "A public IPv4 literal.")
+    c("https://127.1/client", "client_id_invalid", "Short IPv4 spelling (127.0.0.1).")
+    c("https://2130706433/client", "client_id_invalid", "Decimal IPv4 spelling.")
+    c("https://0x7f.1/client", "client_id_invalid", "Hex IPv4 spelling.")
+    c("https://0177.0.0.1/client", "client_id_invalid", "Octal IPv4 spelling.")
+    c("https://010.0.0.1/client", "client_id_invalid", "A leading zero (parsed as octal by URL parsers).")
+    c("https://8.8.8.08/client", "client_id_invalid", "A leading zero in the last part.")
+    c("https://0/client", "client_id_invalid", "The number 0.")
+    c("https://app.example.123/client", "client_id_invalid", "A numeric last label that is not a dotted quad.")
+    c("https://8.8.8.8/client", "ok", "A canonical public dotted quad.")
     c("https://[2606:2800:21f:cb07:6820:80da:af6b:8b2c]/client", "ok", "A public IPv6 literal.")
     c("http://localhost:3000/client", "ok", "allow_loopback permits http on localhost (development only).",
       allow_loopback=True)
@@ -387,8 +397,8 @@ def client_assertion_cases() -> list[dict[str, Any]]:
                 f[k] = v
         return f
 
-    def ok() -> dict[str, Any]:
-        return {"ok": True, "client_id": CLIENT}
+    def ok(authenticated: bool = True) -> dict[str, Any]:
+        return {"ok": True, "client_id": CLIENT, "authenticated": authenticated}
 
     def bad(reason: str) -> dict[str, Any]:
         return {"ok": False, "reason": reason, "error": REASONS[reason][0]}
@@ -418,12 +428,21 @@ def client_assertion_cases() -> list[dict[str, Any]]:
       replay_store="failing")
     c("ca-jwks-uri-down", "jwks_uri unreachable (5xx): transient.", [(form(), bad("keys_unavailable"))],
       metadata=meta_uri, http={CLIENT_JWKS: [{"status": 503}]})
+    dup = {"keys": [public_jwk(CK), dict(public_jwk(CK2), kid=CK["kid"])]}
+    c("ca-jwks-duplicate-kid", "Two keys with one kid: the set is invalid.", [(form(), bad("client_assertion_invalid"))],
+      metadata=dict(meta_pk, jwks=dup))
+    many = {"keys": [dict(public_jwk(CK2), kid=f"k{i}") for i in range(16)] + [public_jwk(CK)]}
+    c("ca-jwks-too-many", "More than 16 keys: the set is invalid.", [(form(), bad("client_assertion_invalid"))],
+      metadata=dict(meta_pk, jwks=many))
+    c("ca-jwks-uri-duplicate-kid", "A fetched set with a duplicate kid: terminal.",
+      [(form(), bad("client_assertion_invalid"))], metadata=meta_uri, http={CLIENT_JWKS: [g.resp(dup)]})
     c("ca-jwks-uri-404", "jwks_uri gone (404): terminal, the assertion is refused.",
       [(form(), bad("client_assertion_invalid"))], metadata=meta_uri, http={CLIENT_JWKS: [{"status": 404}]})
     c("ca-jwks-uri-empty", "An empty key set: no usable key, refused.",
       [(form(), bad("client_assertion_invalid"))], metadata=meta_uri, http={CLIENT_JWKS: [g.resp({"keys": []})]})
 
-    c("ca-none-ok", "A public client sends no authentication.", [({"client_id": CLIENT}, ok())], metadata=meta_none)
+    c("ca-none-ok", "A public client sends no authentication: identified, but not authenticated.",
+      [({"client_id": CLIENT}, ok(authenticated=False))], metadata=meta_none)
     c("ca-none-with-assertion", "A public client must not send a client assertion (§5-5).",
       [(form(), bad("client_auth_unexpected"))], metadata=meta_none)
     c("ca-none-with-secret", "A public client must not send a client secret.",

@@ -37,6 +37,7 @@ the draft's.
 | `min_cache_ttl` / `max_cache_ttl` | 300 s / 86400 s | §6.2 bounds. |
 | `min_fetch_interval` | 10 s | Minimum time between fetch attempts for one `client_id` after a failure. |
 | `max_entries` | 10000 | Bound on cached documents and remembered failures. |
+| `max_jwks_bytes` | 16384 | Read limit for a document's `jwks_uri`. |
 | `clock_skew`, `max_assertion_lifetime` | 30 s / 300 s | For client assertions. |
 | `allow_loopback` | false | Development only (§10.7): permits `localhost`/loopback hosts and addresses, and `http` for them. |
 
@@ -54,7 +55,11 @@ noted:
    (`%2e`, `%2E`, mixed).
 4. No fragment. A query only with `allow_query`.
 5. Host is not `localhost`/`*.localhost`, and an IP-literal host is not
-   special-use (§4) — unless `allow_loopback` and it is loopback.
+   special-use (§4) — unless `allow_loopback` and it is loopback. A host whose
+   last label is all digits or starts with `0x` must be a canonical
+   dotted-decimal IPv4 address (four parts 0–255, no leading zeros): `127.1`,
+   `2130706433`, `0x7f.1`, `0177.0.0.1` are refused, since URL parsers turn
+   them into other addresses.
 6. `allowed_hosts`, when set, contains the host → **client_host_not_allowed**
    [`invalid_client`].
 7. Not equal to `issuer`, `token_endpoint` or any `trusted_identifiers` →
@@ -100,6 +105,7 @@ O(log n) per operation).
 
 Concurrent resolutions of one `client_id` share a single fetch. After a failed
 fetch, the same `client_id` is not fetched again for `min_fetch_interval`
+(measured from when the failure completed)
 (default 10 s); requests in between fail with the same reason without a fetch
 (rate limiting, §6.2-5; the failure itself is not cached as a document).
 
@@ -173,7 +179,10 @@ With `private_key_jwt` (RFC 7523 §2.2 and §3), in order, every failure
    cannot be replayed as client assertions.
 4. `alg` in the shared allowed set; no `crit`.
 5. Keys: the document's `jwks`, or `jwks_uri` fetched under §4–§5; key
-   selection and signature as WAG steps 8–9. Fetched key sets are cached under
+   selection and signature as WAG steps 8–9. A key set (inline or fetched) may
+   hold at most 16 keys and no two keys with the same `kid`; a fetched set is
+   read up to `max_jwks_bytes` (default 16384). Otherwise the set is invalid
+   (terminal). Fetched key sets are cached under
    §7's rules and refetched (rate-limited like WAG keys) for an unknown `kid`.
    So that a client can revoke a key: a terminal failure (any status other than
    200 and 5xx, an invalid set, or a set with no usable key) drops the cached
@@ -187,15 +196,18 @@ With `private_key_jwt` (RFC 7523 §2.2 and §3), in order, every failure
    configured. Arrays are refused (draft-ietf-oauth-rfc7523bis, against
    audience injection).
 8. `exp` required, `iat` and `nbf` optional, with the WAG clock rules and
-   `max_assertion_lifetime` (when `iat` is absent, `exp` must be within
-   `max_assertion_lifetime` of now).
+   `max_assertion_lifetime` (when `iat` is absent, `exp - now` must be at most
+   `max_assertion_lifetime + clock_skew`).
 9. `jti` required; single use in the replay store under
    `"oauth-wag:client-assertion:" + hex(SHA-256(n(client_id) + n(jti)))`;
    seen → **client_assertion_replay**; store error →
    replay_unavailable [`temporarily_unavailable`].
 
-The result is the authenticated `client_id`, which an `idjag` or WAG token
-endpoint then uses.
+The result is `{client_id, authenticated}`: `authenticated` is true only for
+`private_key_jwt` (a credential was verified) and false for `none`. An ID-JAG
+token endpoint must pass `client_id` to the ID-JAG verifier **only when
+`authenticated` is true**; a public client presenting an ID-JAG is
+client_auth_required (design-idjag §5 step 0c).
 
 ## 9. Metadata
 

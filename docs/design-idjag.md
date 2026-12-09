@@ -38,8 +38,10 @@ error/actor model. Tokens are dispatched **only** on `typ`:
 | `oauth-id-jag+jwt` | `idjag` |
 | anything else | refused (`typ_invalid`) |
 
-A shared helper `dispatch(assertion)` returns `"wag"`, `"idjag"` or the WAG
-result for anything else; it never treats an arbitrary JWT as either.
+A shared helper `dispatch(assertion)` returns `"idjag"` for
+`oauth-id-jag+jwt`, `"wag"` for `oauth-wag+jwt`, `JWT` or absent (the WAG
+verifier then applies its own rule), and `"none"` for anything else or a
+malformed assertion; it never treats an arbitrary JWT as either.
 
 ## 3. Configuration
 
@@ -105,7 +107,7 @@ saw:
 
 | Field | Meaning |
 |---|---|
-| `client_id` | The **authenticated** client, or null when the request had no client authentication. The library never authenticates clients itself; `cimd` (and the application's own client store) do. |
+| `client_id` | The **authenticated** client, or null when the request had no client authentication. The library never authenticates clients itself; `cimd` (and the application's own client store) do. A CIMD client with method `none` is not authenticated: pass null. |
 | `resource` | The RFC 8707 `resource` parameter, if sent. |
 | `scope` | The `scope` parameter, if sent. |
 | `actor_token` | Whether an `actor_token` parameter was sent. |
