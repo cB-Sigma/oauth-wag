@@ -120,7 +120,10 @@ func (k *remoteKeys) fetch(ctx context.Context) (err error) {
 		k.freshUntil = now.Add(CacheTTL(header, k.s))
 		return nil
 	case errors.Is(err, errKeysTerminal):
-		k.keys, k.lastErr = nil, err
+		// Revoked now, but refetched once the rate limit allows, so a brief
+		// outage at the client's host does not revoke its keys for the
+		// whole cache lifetime.
+		k.keys, k.lastErr, k.freshUntil = nil, err, now
 	default:
 		k.lastErr = err
 	}
@@ -165,27 +168,33 @@ func (k *remoteKeys) get(ctx context.Context) ([]jose.JSONWebKey, http.Header, e
 // MaxJWKSKeys entries and no two with the same kid, then the WAG key-set
 // rules (keys.ParseJWKS; ErrNoKeys when none is usable).
 func parseClientJWKS(b []byte) ([]jose.JSONWebKey, error) {
-	var set struct {
-		Keys []json.RawMessage `json:"keys"`
-	}
-	if err := json.Unmarshal(b, &set); err != nil {
+	// Exact member names, as keys.ParseJWKS reads them (struct decoding would
+	// match "KEYS" or "Kid" case-insensitively and let the limits be bypassed).
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, fmt.Errorf("cimd: parse JWK Set: %w", err)
+	}
+	var set struct{ Keys []json.RawMessage }
+	if v, ok := raw["keys"]; !ok || json.Unmarshal(v, &set.Keys) != nil {
+		return nil, errors.New("cimd: the JWK Set has no keys array")
 	}
 	if len(set.Keys) > MaxJWKSKeys {
 		return nil, fmt.Errorf("cimd: a client key set may hold at most %d keys", MaxJWKSKeys)
 	}
 	seen := map[string]bool{}
 	for _, k := range set.Keys {
-		var m struct {
-			Kid *string `json:"kid"`
-		}
-		if json.Unmarshal(k, &m) != nil || m.Kid == nil {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(k, &m) != nil {
 			continue
 		}
-		if seen[*m.Kid] {
-			return nil, fmt.Errorf("cimd: two keys in the set have kid %q", *m.Kid)
+		var kid string
+		if v, ok := m["kid"]; !ok || json.Unmarshal(v, &kid) != nil {
+			continue
 		}
-		seen[*m.Kid] = true
+		if seen[kid] {
+			return nil, fmt.Errorf("cimd: two keys in the set have kid %q", kid)
+		}
+		seen[kid] = true
 	}
 	return keys.ParseJWKS(b)
 }
