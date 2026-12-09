@@ -509,7 +509,8 @@
           }
         },
         "verifier": {
-          "$ref": "#/$defs/verifier"
+          "type": "object",
+          "description": "May deliberately violate the verifier shape."
         },
         "registrations": {
           "type": "array",

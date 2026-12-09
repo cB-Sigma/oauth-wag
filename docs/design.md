@@ -62,7 +62,7 @@ registration, proof of possession (not yet specified; `cnf` is rejected).
 | Field | Meaning |
 |---|---|
 | `id` | Local name, for logs and errors. |
-| `issuer` | WIdP issuer identifier: `https`, a host, no userinfo, and no `?` or `#` anywhere in the string. Compared to `iss` by simple string comparison (after JSON unescaping, no other normalisation). |
+| `issuer` | WIdP issuer identifier matching the URL grammar below. Compared to `iss` by simple string comparison (after JSON unescaping, no other normalisation). |
 | keys: exactly one of `jwks` (inline JWK Set), `jwks_uri`, `discovery: "openid" \| "oauth"` | Where keys come from. Never from the token. |
 | `tenant` | `{claim, value}` (non-empty strings): required when several registrations share an issuer; they must all pin the **same claim name** with distinct values. The assertion must carry `claim` as a string equal to `value`. |
 | `aud_tenants` | Accepted values of the `aud_tenant` claim (Anthropic). If configured, the claim is required and must be a listed string; if not configured, a present `aud_tenant` is rejected. |
@@ -96,6 +96,27 @@ or with one that constrains nothing but the issuer, is a configuration error.
 Language APIs may additionally accept a custom policy callback; that is the
 application's responsibility.
 
+### URL grammar
+
+Issuer identifiers, `jwks_uri` values and the authorization server's own issuer
+and token endpoint must match, exactly and in full:
+
+```
+url      = "https://" host [ ":" port ] path            ; jwks_uri may add [ query ]
+host     = label *( "." label ) / "[" 1*( HEXDIG / ":" / "." ) "]"   ; IPv6 checked loosely
+label    = ALPHA-or-DIGIT [ *( ALPHA / DIGIT / "-" ) ALPHA-or-DIGIT ]
+port     = 1*5DIGIT                                     ; at most 65535
+path     = *( "/" *pchar )
+pchar    = ALPHA / DIGIT / "-" / "." / "_" / "~" / "!" / "$" / "&" / "'" / "(" / ")"
+         / "*" / "+" / "," / ";" / "=" / ":" / "@" / "%" HEXDIG HEXDIG
+query    = "?" *( pchar / "/" / "?" )
+```
+
+The scheme is the literal lower-case `https://` (no userinfo, no fragment, no
+whitespace or non-ASCII). The authorization server's own issuer and token
+endpoint may also be `http://localhost`, `http://127.0.0.1` or `http://[::1]`
+(literal, lower case) with an optional port and path, for development.
+
 ### Configuration errors
 
 Raised when the verifier is constructed, never at request time. Verifier
@@ -110,10 +131,10 @@ order; then `issuer_ambiguous` across registrations.
 | `keys_missing` | Not exactly one key source; inline JWK Set with no usable key; `jwks_uri` not https or with a fragment. |
 | `alg_forbidden` | Empty list, `none`, `HS*`, or an unsupported algorithm in `algorithms`. |
 | `policy_missing` | Registration without policy. |
-| `policy_invalid` | Wrong types (string instead of list, non-string claim values), empty `subjects` or `aud_tenants`, `nickname` in `claims`, `default_scope` outside `scopes`, empty tenant pin, non-positive `max_lifetime`, missing registration id. |
+| `policy_invalid` | Wrong types (string instead of list, non-string claim values, `null` fields), empty `subjects` or `aud_tenants`, `nickname` in `claims`, `default_scope` outside `scopes`, empty tenant pin, non-positive `max_lifetime`, missing registration id. |
 | `policy_issuer_only` | Policy constrains nothing beyond the issuer. |
 | `issuer_ambiguous` | Duplicate registration id, or two registrations an assertion could both match: same issuer and either one unpinned, different tenant claim names, or the same value. |
-| `verifier_invalid` | `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1, a replay store without an insert operation. |
+| `verifier_invalid` | Unknown, `null` or wrongly typed verifier settings (integer settings accept integral numbers such as `30.0`) (e.g. a non-boolean `require_resource`), `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1, a replay store without an insert operation. |
 
 Implementations may accept `http://localhost` (127.0.0.1, [::1]) as the
 authorization server's own issuer for local development; never for a
@@ -167,7 +188,10 @@ must produce the same reason code for the same input; the vectors enforce it.
    `x5u`, `x5c` are refused at step 1.
 9. **signature_invalid**: no candidate key verifies the signature. ECDSA
    signatures are raw `r||s` of exactly 64 (ES256) or 96 (ES384) bytes;
-   Ed25519 signatures with S ≥ L are invalid; PS256 uses a 32-byte salt.
+   Ed25519 signatures with S ≥ L are invalid; RSA signatures are exactly the
+   modulus length; PS256 uses a 32-byte salt. RSA moduli and exponents with
+   leading zero bytes are read as their numeric value; an RSA exponent must be odd
+   and at least 3, and a JWK whose `kid`, `alg` or `use` is `null` is unusable.
 10. Required claims in order `sub`, `aud`, `exp`, `iat`, `jti`: absent →
     **claim_missing**; wrong type → **claim_invalid**. A claim present with
     value `null` is present and invalid. Types: `sub`, `jti` non-empty strings;
@@ -184,7 +208,9 @@ must produce the same reason code for the same input; the vectors enforce it.
     **lifetime_exceeded**.
 14. **aud_tenant_invalid** (see registration).
 15. **agent_not_allowed**: the Claude Tag subject rule, then policy
-    `subjects`, `subject_prefix`, `claims`, then any custom callback.
+    `subjects`, `subject_prefix`, `claims`. (A custom policy callback, where an
+    implementation offers one, runs after step 17 so it can see the granted
+    scope; a refusal there is also **agent_not_allowed**.)
 16. Resource: missing (absent or empty) and `require_resource` →
     **resource_missing**; present, policy has `resources`, not listed →
     **resource_not_allowed**.
@@ -312,7 +338,8 @@ successful fetch and the time of the last fetch **attempt**.
 * If a `kid` is not in the key set and an attempt is allowed, refresh once and
   select again; if that refresh fails → **keys_unavailable**.
 * Failures: transport error, status other than 200 (redirects are not
-  followed), body over 1 MiB or not JSON, not a JWK Set (`keys` array), or a
+  followed), body over 1 MiB (bytes) or not JSON (key documents are parsed as
+  ordinary JSON, not with the strict grant parser), not a JWK Set (`keys` array), or a
   bad discovery document. Unusable keys inside a JWK Set are skipped, not a
   failure.
 * HTTP: https only, an overall 5 s deadline per document (connection, DNS and

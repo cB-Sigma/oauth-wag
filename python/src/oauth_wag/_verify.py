@@ -93,6 +93,11 @@ class Verifier:
     _sources: dict[str, KeySource] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        for name in ("clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval"):
+            v = getattr(self, name)
+            # 30 and 30.0 are the same JSON number
+            if isinstance(v, float) and v.is_integer() and abs(v) < 9e15:
+                object.__setattr__(self, name, int(v))
         try:
             check_issuer_url(self.issuer, allow_loopback_http=True)
             if self.token_endpoint is not None:
@@ -105,6 +110,8 @@ class Verifier:
             or not 0 <= self.clock_skew <= MAX_CLOCK_SKEW
         ):
             raise ConfigError("verifier_invalid", f"clock_skew must be between 0 and {MAX_CLOCK_SKEW}")
+        if not isinstance(self.require_resource, bool):
+            raise ConfigError("verifier_invalid", "require_resource must be a boolean")
         if isinstance(self.max_lifetime, bool) or not isinstance(self.max_lifetime, int) or self.max_lifetime <= 0:
             raise ConfigError("verifier_invalid", "max_lifetime must be positive")
         for name in ("key_cache_ttl", "key_refetch_interval"):
@@ -128,6 +135,19 @@ class Verifier:
     ) -> Verifier:
         """Build from the JSON shape used by the test vectors (and config files)."""
         v = dict(verifier)
+        known = {
+            "issuer",
+            "token_endpoint",
+            "clock_skew",
+            "max_lifetime",
+            "require_resource",
+            "key_cache_ttl",
+            "key_refetch_interval",
+        }
+        if set(v) - known:
+            raise ConfigError("verifier_invalid", f"unknown verifier fields {sorted(set(v) - known)}")
+        if any(v[k] is None for k in v if k != "token_endpoint"):
+            raise ConfigError("verifier_invalid", "verifier fields must not be null")
         if not isinstance(v.get("issuer"), str):
             raise ConfigError("issuer_invalid", "verifier issuer is required")
         return cls(

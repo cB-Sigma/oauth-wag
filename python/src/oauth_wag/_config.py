@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import urlsplit
 
 from ._errors import ConfigError
 from ._jose import SUPPORTED_ALGS, parse_jwks
@@ -20,32 +20,36 @@ CLAUDE_TAG_SUBJECT_PREFIX = "wimse://identity.anthropic.com/org/{org}/agent/"
 UNAUTHORIZING_CLAIMS = frozenset({"nickname"})
 
 
-LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+_HOST = rf"(?:{_LABEL}(?:\.{_LABEL})*|\[[0-9A-Fa-f:.]+\])"
+_PORT = r"(?::(?P<port>[0-9]{1,5}))?"
+_PCHAR = r"(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})"
+_PATH = rf"(?:/{_PCHAR}*)*"
+_QUERY = rf"(?:\?(?:{_PCHAR}|[/?])*)?"
+#: docs/design.md section 3 "URL grammar": identical in every oauth-wag language.
+_HTTPS_URL = re.compile(rf"https://{_HOST}{_PORT}{_PATH}")
+_HTTPS_URL_Q = re.compile(rf"https://{_HOST}{_PORT}{_PATH}{_QUERY}")
+_LOOPBACK_URL = re.compile(rf"http://(?:localhost|127\.0\.0\.1|\[::1\]){_PORT}{_PATH}")
 
 
 def check_issuer_url(
     value: Any, what: str = "issuer", *, allow_loopback_http: bool = False, allow_query: bool = False
 ) -> None:
-    """https URL with a host and no query, fragment or userinfo (RFC 8414 section 2).
+    """Check ``value`` against the URL grammar of docs/design.md section 3.
 
-    ``allow_loopback_http`` also admits ``http://localhost`` (and 127.0.0.1, [::1]) for
-    local development of an authorization server; never for a Workload Identity Provider.
+    A literal lower-case ``https://``, a DNS name or bracketed IPv6 host, an optional
+    port up to 65535, an RFC 3986 path, no userinfo, no fragment, and a query only if
+    ``allow_query``. ``allow_loopback_http`` also admits ``http://localhost``,
+    ``http://127.0.0.1`` and ``http://[::1]`` (an authorization server in development,
+    never a Workload Identity Provider).
     """
     if not isinstance(value, str):
         raise ValueError(f"{what} must be a string")
-    parts = urlsplit(value)
-    scheme_ok = parts.scheme == "https" or (
-        allow_loopback_http and parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
-    )
-    if (
-        not scheme_ok
-        or not parts.hostname
-        or "@" in parts.netloc
-        or ((parts.query or "?" in value) and not allow_query)
-        or parts.fragment
-        or "#" in value
-    ):
-        raise ValueError(f"{what} must be an https URL without query or fragment: {value!r}")
+    m = (_HTTPS_URL_Q if allow_query else _HTTPS_URL).fullmatch(value)
+    if m is None and allow_loopback_http:
+        m = _LOOPBACK_URL.fullmatch(value)
+    if m is None or (m.group("port") is not None and int(m.group("port")) > 65535):
+        raise ValueError(f"{what} must be an https URL without userinfo, query or fragment: {value[:80]!r}")
 
 
 def _str_list(value: Any, what: str) -> tuple[str, ...]:
@@ -131,6 +135,8 @@ class Policy:
         unknown = set(d) - known
         if unknown:
             raise ConfigError("policy_invalid", f"unknown policy fields {sorted(unknown)}")
+        if any(v is None for v in d.values()):
+            raise ConfigError("policy_invalid", "policy fields must not be null")
         return cls(**{k: d[k] for k in known if k in d})
 
     def constrains_agents(self, tenant_claim: str | None = None) -> bool:
@@ -199,6 +205,8 @@ class Registration:
         unknown = set(d) - allowed
         if unknown:
             raise ConfigError("policy_invalid", f"unknown registration fields {sorted(unknown)}")
+        if any(v is None for k, v in d.items() if k != "policy"):
+            raise ConfigError("policy_invalid", "registration fields must not be null")
         policy = d.pop("policy", None)
         tenant = d.pop("tenant", None)
         if not isinstance(d.get("id"), str) or not d.get("id"):
@@ -299,6 +307,8 @@ class Registration:
             object.__setattr__(reg, "aud_tenants", _str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
             if not reg.aud_tenants:
                 raise ConfigError("policy_invalid", f"registration {rid}: aud_tenants must not be empty (omit it)")
+        if isinstance(reg.max_lifetime, float) and reg.max_lifetime.is_integer() and abs(reg.max_lifetime) < 9e15:
+            object.__setattr__(reg, "max_lifetime", int(reg.max_lifetime))
         if reg.max_lifetime is not None and (
             isinstance(reg.max_lifetime, bool) or not isinstance(reg.max_lifetime, int) or reg.max_lifetime <= 0
         ):

@@ -212,12 +212,12 @@ def public_key_from_jwk(jwk: Any) -> PublicKey:
     kty = jwk.get("kty")
     kid = jwk.get("kid")
     alg = jwk.get("alg")
-    if kid is not None and not isinstance(kid, str):
+    if "kid" in jwk and not isinstance(kid, str):
         raise ValueError("kid is not a string")
-    if alg is not None and not isinstance(alg, str):
+    if "alg" in jwk and not isinstance(alg, str):
         raise ValueError("alg is not a string")
     use = jwk.get("use")
-    if use is not None and use != "sig":
+    if "use" in jwk and use != "sig":
         raise ValueError("key is not a signature key")
     ops = jwk.get("key_ops")
     if ops is not None and (not isinstance(ops, list) or "verify" not in ops):
@@ -245,6 +245,8 @@ def public_key_from_jwk(jwk: Any) -> PublicKey:
     elif kty == "RSA":
         n = _b64int(jwk, "n")
         e = _b64int(jwk, "e")
+        if e < 3 or e % 2 == 0:
+            raise ValueError("RSA exponent must be odd and at least 3")
         if n.bit_length() < 2048:
             raise ValueError("RSA keys must be at least 2048 bits")
         key = rsa.RSAPublicNumbers(e, n).public_key()
@@ -282,6 +284,8 @@ def verify_signature(key: PublicKey, alg: str, signing_input: bytes, signature: 
             if len(signature) != 64:
                 return False
             key.key.verify(signature, signing_input)
+        elif alg in ("RS256", "PS256") and len(signature) != (key.key.key_size + 7) // 8:
+            return False  # exactly the modulus length (RFC 8017 8.1.2 / 8.2.2)
         elif alg == "RS256":
             key.key.verify(signature, signing_input, padding.PKCS1v15(), hashes.SHA256())
         elif alg == "PS256":

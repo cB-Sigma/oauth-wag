@@ -15,3 +15,7 @@ updates:
     directory: /python
     schedule:
       interval: weekly
+  - package-ecosystem: npm
+    directory: /typescript
+    schedule:
+      interval: weekly
