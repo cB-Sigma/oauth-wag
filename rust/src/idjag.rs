@@ -43,6 +43,7 @@ use crate::verify::{
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub use crate::metadata::IDJAG_GRANT_PROFILE;
@@ -636,6 +637,10 @@ pub struct UserKey {
 /// `resources` is the granted audience: restrict the access token to it (or pick a default when
 /// empty). `email`/`email_verified` and `aud_sub` are set only when the registration trusts them;
 /// map people by email only when `email_verified` is `Some(true)`.
+///
+/// Only [`IdJagVerifier::check`] creates one: it fixes the replay key and expiry that
+/// [`IdJagVerifier::consume`] uses, so changing the public fields changes nothing that is spent
+/// or checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IdJagGrant {
     pub user: UserKey,
@@ -654,7 +659,20 @@ pub struct IdJagGrant {
     pub email: Option<String>,
     pub email_verified: Option<bool>,
     pub aud_sub: Option<String>,
+    fixed: Fixed,
 }
+
+/// What `check` fixed for `consume`: the verifier that produced the grant, its replay key and
+/// the instant (`exp + clock_skew`) from which it is expired.
+#[derive(Clone, Debug, PartialEq)]
+struct Fixed {
+    owner: u64,
+    key: String,
+    until: f64,
+}
+
+/// Source of verifier ids (owners of the grants they produce).
+static NEXT_VERIFIER_ID: AtomicU64 = AtomicU64::new(1);
 
 impl IdJagGrant {
     /// The granted scopes as a list.
@@ -696,6 +714,7 @@ pub fn idjag_replay_key(grant: &IdJagGrant) -> String {
 
 /// Verifies ID-JAGs presented at a resource authorization server's token endpoint.
 pub struct IdJagVerifier {
+    id: u64,
     cfg: IdJagVerifierConfig,
     regs: Vec<IdJagRegistration>,
     sources: Vec<KeySource>,
@@ -794,6 +813,7 @@ impl IdJagVerifierBuilder {
             })
             .collect();
         Ok(IdJagVerifier {
+            id: NEXT_VERIFIER_ID.fetch_add(1, Ordering::Relaxed),
             cfg: self.cfg,
             regs,
             sources,
@@ -844,21 +864,28 @@ impl IdJagVerifier {
 
     /// Step 19: re-check the time (`now >= exp + clock_skew` is `expired`), then spend the
     /// grant's `jti` (no-op without `single_use`). `now` defaults to the system clock.
+    ///
+    /// Uses the replay key and expiry fixed when [`IdJagVerifier::check`] produced the grant;
+    /// changing the grant's public fields does not change them.
+    ///
+    /// # Panics
+    ///
+    /// If `grant` was produced by another verifier (a programming error, not a refusal).
     pub async fn consume(&self, grant: &IdJagGrant, now: Option<f64>) -> Result<(), WagError> {
+        let Fixed { owner, key, until } = &grant.fixed;
+        assert!(
+            *owner == self.id,
+            "IdJagVerifier::consume called with a grant that this verifier's check did not return"
+        );
         let now = now.unwrap_or_else(now_unix);
-        let skew = self.cfg.clock_skew as f64;
-        if now >= grant.exp + skew {
+        if now >= *until {
             return Err(refuse(Reason::Expired, "the grant has expired"));
         }
         if !self.cfg.single_use {
             return Ok(());
         }
-        let ttl = (grant.exp + skew - now).ceil().max(1.0) as u64;
-        match self
-            .replay
-            .insert_if_absent(&idjag_replay_key(grant), ttl)
-            .await
-        {
+        let ttl = (*until - now).ceil().max(1.0) as u64;
+        match self.replay.insert_if_absent(key, ttl).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(refuse(Reason::Replay, "this grant's jti was already used")),
             Err(_) => Err(refuse(Reason::ReplayUnavailable, "replay store failed")),
@@ -1144,7 +1171,7 @@ impl IdJagVerifier {
         // 18
         let scope = grant_scope_of(r.scope, grant_scope, pol)?;
         let tenant = reg.tenant_pin().map(|p| p.value);
-        Ok(IdJagGrant {
+        let mut grant = IdJagGrant {
             user: UserKey {
                 issuer: iss.to_string(),
                 tenant,
@@ -1172,7 +1199,14 @@ impl IdJagVerifier {
             } else {
                 None
             },
-        })
+            fixed: Fixed {
+                owner: self.id,
+                key: String::new(),
+                until: exp + self.cfg.clock_skew as f64,
+            },
+        };
+        grant.fixed.key = idjag_replay_key(&grant);
+        Ok(grant)
     }
 }
 

@@ -43,6 +43,21 @@ test("check does not spend the jti; consume does; verify does both", async () =>
   await rejectsWith(v.verify(t, { clientId: CLIENT, now: NOW }), "replay");
 });
 
+test("consume uses the key fixed at check and refuses foreign grants", async () => {
+  const { v, tok } = await setup();
+  const g = await v.check(await tok(), { clientId: CLIENT, now: NOW });
+  await v.consume(g, { now: NOW });
+  g.user = { issuer: IDP, tenant: null, subject: "someone-else" };
+  g.jti = "other-jti";
+  g.exp += 3600;
+  await rejectsWith(v.consume(g, { now: NOW }), "replay");
+  const { v: other, tok: otherTok } = await setup();
+  const foreign = await other.check(await otherTok(), { clientId: CLIENT, now: NOW });
+  await assert.rejects(v.consume(foreign, { now: NOW }), TypeError);
+  await assert.rejects(v.consume({ ...foreign }, { now: NOW }), TypeError);
+  await other.consume(foreign, { now: NOW }); // still unspent
+});
+
 test("consume re-checks the time first", async () => {
   const { v, tok, store } = await setup();
   const g = await v.check(await tok({ ttl: 60 }), { clientId: CLIENT, now: NOW });

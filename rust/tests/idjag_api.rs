@@ -78,6 +78,32 @@ async fn check_does_not_consume_and_consume_does() {
 }
 
 #[tokio::test]
+async fn consume_ignores_changes_to_grant() {
+    let key = SigningKey::generate("ES256", Some("k1")).unwrap();
+    let v = verifier(&key, true);
+    let mut g = v.check(&grant(&key, 1000), &req(1001.0)).await.unwrap();
+    v.consume(&g, Some(1001.0)).await.unwrap();
+    g.user.subject = "someone-else".into();
+    g.jti = "other-jti".into();
+    g.exp += 3600.0;
+    let e = v.consume(&g, Some(1001.0)).await.unwrap_err();
+    assert_eq!(
+        e.reason,
+        Reason::Replay,
+        "consume must use the key fixed at check"
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "did not return")]
+async fn consume_refuses_grant_from_another_verifier() {
+    let key = SigningKey::generate("ES256", Some("k1")).unwrap();
+    let other = verifier(&key, true);
+    let g = other.check(&grant(&key, 1000), &req(1001.0)).await.unwrap();
+    let _ = verifier(&key, true).consume(&g, Some(1001.0)).await;
+}
+
+#[tokio::test]
 async fn consume_rechecks_expiry() {
     let key = SigningKey::generate("ES256", Some("k1")).unwrap();
     let v = verifier(&key, true);

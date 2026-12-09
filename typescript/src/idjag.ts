@@ -341,6 +341,9 @@ interface Pending {
   clientId: string;
 }
 
+/** What `check` fixed for each grant it returned: `consume` uses only this, never the grant's fields. */
+const issued = new WeakMap<IdJagGrant, { owner: IdJagVerifier; key: string; until: number }>();
+
 /** Verifies ID-JAGs presented at a resource authorization server's token endpoint. */
 export class IdJagVerifier {
   readonly issuer: string;
@@ -435,7 +438,9 @@ export class IdJagVerifier {
     try {
       const p = this.beforeKeys(assertion, request);
       const keys = await this.sources.get(p.reg.id)!.keysFor(p.kid, p.alg, now, this.fetcher);
-      return await this.afterKeys(p, keys, request.resource ?? null, request.scope ?? null, now);
+      const grant = await this.afterKeys(p, keys, request.resource ?? null, request.scope ?? null, now);
+      issued.set(grant, { owner: this, key: await idjagReplayKey(grant), until: grant.exp + this.clockSkew });
+      return grant;
     } catch (e) {
       if (e instanceof JoseError) throw refuse(e.reason, e.detail);
       throw e;
@@ -444,14 +449,20 @@ export class IdJagVerifier {
 
   /**
    * Step 19: re-check the time, then spend the grant's `jti` (no-op without `singleUse`).
-   * Rejects with WagError `expired`, `replay` or `replay_unavailable`.
+   * Uses the replay key and expiry fixed by {@link check}: changing the grant's fields changes
+   * nothing here. Rejects with WagError `expired`, `replay` or `replay_unavailable`.
+   * @throws TypeError if the grant was not returned by this verifier's {@link check}.
    */
   async consume(grant: IdJagGrant, opts: { now?: number } = {}): Promise<void> {
+    const fixed = typeof grant === "object" && grant !== null ? issued.get(grant) : undefined;
+    if (fixed === undefined || fixed.owner !== this) {
+      throw new TypeError("consume called with a grant that this verifier's check did not return");
+    }
+    const { key, until } = fixed;
     const now = opts.now ?? this.clock();
-    if (now >= grant.exp + this.clockSkew) throw refuse("expired", "the grant expired before it was consumed");
+    if (now >= until) throw refuse("expired", "the grant expired before it was consumed");
     if (!this.singleUse) return;
-    const key = await idjagReplayKey(grant);
-    const ttl = Math.max(1, Math.ceil(grant.exp + this.clockSkew - now));
+    const ttl = Math.max(1, Math.ceil(until - now));
     let inserted: boolean;
     try {
       inserted = await this.replayStore.insertIfAbsent(key, ttl);
