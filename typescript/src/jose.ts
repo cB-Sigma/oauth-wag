@@ -5,6 +5,8 @@ import { JoseError } from "./errors.js";
 import { parseStrictJson } from "./json.js";
 
 export const MAX_ASSERTION_BYTES = 16384;
+/** Key material or unencoded payloads in the header are refused outright (RFC 8725 3.8, RFC 7797). */
+export const REFUSED_HEADERS = ["jku", "jwk", "x5u", "x5c", "b64"];
 export const SUPPORTED_ALGS = ["ES256", "ES384", "EdDSA", "RS256", "PS256"] as const;
 export type Alg = (typeof SUPPORTED_ALGS)[number];
 export type Jwk = Record<string, unknown>;
@@ -54,8 +56,11 @@ export function parseCompact(token: string): ParsedJws {
   } catch {
     throw new JoseError("malformed", "assertion segment is not unpadded base64url");
   }
+  const header = parseObject(raw[0]!, "JOSE header");
+  const refused = REFUSED_HEADERS.find((h) => Object.prototype.hasOwnProperty.call(header, h));
+  if (refused) throw new JoseError("malformed", `header parameter ${refused} is not allowed`);
   return {
-    header: parseObject(raw[0]!, "JOSE header"),
+    header,
     payload: parseObject(raw[1]!, "claims set"),
     signingInput: utf8.encode(`${parts[0]}.${parts[1]}`),
     signature: raw[2]!,
