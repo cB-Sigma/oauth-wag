@@ -192,12 +192,15 @@ impl PublicKey {
                         v[i..].to_vec()
                     };
                     let n = strip(member(j, "n", None)?);
-                    if bit_length(&n) < 2048 {
-                        return Err("RSA keys must be at least 2048 bits".into());
+                    if !(2048..=4096).contains(&bit_length(&n)) {
+                        return Err("RSA keys must be 2048 to 4096 bits".into());
                     }
                     let e = strip(member(j, "e", None)?);
-                    if e.last().is_none_or(|b| b & 1 == 0) || (e.len() == 1 && e[0] < 3) {
-                        return Err("RSA exponent must be odd and at least 3".into());
+                    if e.last().is_none_or(|b| b & 1 == 0)
+                        || (e.len() == 1 && e[0] < 3)
+                        || bit_length(&e) > 31
+                    {
+                        return Err("RSA exponent must be odd, at least 3 and below 2^31".into());
                     }
                     (KeyMaterial::Rsa { n, e }, &["RS256", "PS256"])
                 }

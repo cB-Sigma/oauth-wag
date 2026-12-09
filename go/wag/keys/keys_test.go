@@ -35,11 +35,18 @@ func TestParseJWKS(t *testing.T) {
 	if err != nil || len(ks) != 2 {
 		t.Fatalf("%v %d", err, len(ks))
 	}
-	// Private keys are an error; enc keys and unknown kty are skipped.
+	// A published private key is used for its public part only.
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	b, _ := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: priv, KeyID: "p"}}})
-	if _, err := ParseJWKS(b); err == nil {
-		t.Fatal("private key accepted")
+	if ks, err := ParseJWKS(b); err != nil || len(ks) != 1 || !ks[0].IsPublic() {
+		t.Fatalf("private key: %v %d", err, len(ks))
+	}
+	// Member names are exact: KEYS, KTY are not keys, kty.
+	if _, err := ParseJWKS([]byte(strings.ReplaceAll(string(jwks(t, "a")), `"keys"`, `"KEYS"`))); err == nil {
+		t.Fatal("KEYS accepted")
+	}
+	if _, err := ParseJWKS([]byte(strings.ReplaceAll(string(jwks(t, "a")), `"kty"`, `"KTY"`))); err == nil {
+		t.Fatal("KTY accepted")
 	}
 	mixed := `{"keys":[{"kty":"oct","k":"c2VjcmV0"},{"kty":"weird"}]}`
 	if _, err := ParseJWKS([]byte(mixed)); err == nil {

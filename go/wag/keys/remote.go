@@ -22,7 +22,7 @@ const (
 	DefaultRefreshInterval    = 5 * time.Minute
 	DefaultMinRefetchInterval = 30 * time.Second
 	DefaultMaxStale           = 100 * 365 * 24 * time.Hour // keep serving the last good keys (contract); set a bound if you prefer
-	DefaultFetchTimeout       = 10 * time.Second
+	DefaultFetchTimeout       = 5 * time.Second
 	maxDocumentBytes          = 1 << 20
 )
 
@@ -49,9 +49,9 @@ type RemoteOptions struct {
 	// unknown kid). Default 30s.
 	MinRefetchInterval time.Duration
 	// MaxStale is how long keys from the last successful fetch stay usable
-	// while refreshes fail. Default 1h. After that every lookup fails.
+	// while refreshes fail. Default: no limit. After that every lookup fails.
 	MaxStale time.Duration
-	// HTTPClient is used for fetches. Default: a client with a 10s timeout
+	// HTTPClient is used for fetches. Default: a client with a 5s timeout
 	// that refuses redirects to non-https URLs.
 	HTTPClient *http.Client
 	// AllowHTTP permits http:// URLs. For local development and tests only.
@@ -258,15 +258,20 @@ func (r *Remote) discover(ctx context.Context) (string, error) {
 			lastErr = err
 			continue
 		}
-		var md struct {
-			Issuer  string `json:"issuer"`
-			JWKSURI string `json:"jwks_uri"`
-		}
 		// Any problem with one document falls through to the next location;
-		// every document is checked the same way.
-		if err := json.Unmarshal(body, &md); err != nil {
+		// every document is checked the same way. Member names are matched
+		// exactly (encoding/json struct decoding would ignore case).
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(body, &doc); err != nil {
 			lastErr = fmt.Errorf("keys: parse metadata %s: %w", u, err)
 			continue
+		}
+		var md struct{ Issuer, JWKSURI string }
+		if v, ok := doc["issuer"]; ok {
+			_ = json.Unmarshal(v, &md.Issuer)
+		}
+		if v, ok := doc["jwks_uri"]; ok {
+			_ = json.Unmarshal(v, &md.JWKSURI)
 		}
 		if md.Issuer != r.opt.Issuer {
 			lastErr = fmt.Errorf("keys: metadata at %s names issuer %q, registration is %q", u, md.Issuer, r.opt.Issuer)

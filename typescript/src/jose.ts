@@ -210,10 +210,10 @@ export function jwkShape(jwk: unknown): PublicKey {
     algs = ["EdDSA"];
   } else if (kty === "RSA") {
     const n = need("n");
-    if (bitLength(n) < 2048) throw new Error("RSA keys must be at least 2048 bits");
+    if (bitLength(n) < 2048 || bitLength(n) > 4096) throw new Error("RSA keys must be 2048 to 4096 bits");
     const e = need("e");
-    if (e.length === 0 || (e[e.length - 1]! & 1) === 0 || (bitLength(e) <= 2 && e[e.length - 1]! < 3)) {
-      throw new Error("RSA exponent must be odd and at least 3");
+    if (e.length === 0 || (e[e.length - 1]! & 1) === 0 || (bitLength(e) <= 2 && e[e.length - 1]! < 3) || bitLength(e) > 31) {
+      throw new Error("RSA exponent must be odd, at least 3 and below 2^31");
     }
     algs = ["RS256", "PS256"];
     rsaBytes = Math.ceil(bitLength(n) / 8);

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,22 +60,39 @@ func (s *Static) Keys(context.Context, string) ([]jose.JSONWebKey, error) {
 	return slices.Clone(s.keys), nil
 }
 
+// privateMembers are dropped before a JWK is parsed, so a published private
+// key is used for its public part, as the other oauth-wag languages do.
+var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+
+// jwkMembers are the member names go-jose reads; encoding/json matches them
+// case-insensitively, so a key spelling one of them in another case is skipped.
+var jwkMembers = []string{"kty", "crv", "x", "y", "n", "e", "kid", "alg", "use", "key_ops",
+	"x5c", "x5u", "x5t", "x5t#s256", "d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+
 // ParseJWKS parses a JWK Set and returns only public keys usable for
-// signature verification. Unusable entries are skipped: symmetric or private
-// keys, use other than "sig", key_ops without "verify", unknown key types or
-// curves, invalid points, and RSA keys under 2048 bits or with a weak
-// exponent. It fails only if no usable key remains.
+// signature verification. Unusable entries are skipped: symmetric keys, use
+// other than "sig", key_ops that is not an array containing "verify", unknown
+// key types or curves, invalid points, RSA moduli outside 2048-4096 bits and
+// RSA exponents that are even, under 3 or at least 2^31. Private members are
+// ignored. Member names are matched exactly. It fails only if no usable key
+// remains.
 func ParseJWKS(b []byte) ([]jose.JSONWebKey, error) {
-	var raw struct {
-		Keys []json.RawMessage `json:"keys"`
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
+	var set map[string]json.RawMessage
+	if err := json.Unmarshal(b, &set); err != nil {
 		return nil, fmt.Errorf("keys: parse JWK Set: %w", err)
 	}
+	var keysRaw []json.RawMessage
+	if v, ok := set["keys"]; !ok || json.Unmarshal(v, &keysRaw) != nil {
+		return nil, errors.New("keys: JWK Set has no keys array")
+	}
 	var out []jose.JSONWebKey
-	for i, r := range raw.Keys {
+	for i, r := range keysRaw {
 		if nullMember(r, "kid", "alg", "use", "key_ops") {
 			continue // a member present as null makes the key unusable (contract)
+		}
+		r, ok := exactPublicMembers(r)
+		if !ok {
+			continue
 		}
 		var k jose.JSONWebKey
 		if err := k.UnmarshalJSON(r); err != nil {
@@ -98,7 +116,8 @@ func ParseJWKS(b []byte) ([]jose.JSONWebKey, error) {
 		default:
 			continue
 		}
-		if rk, ok := k.Key.(*rsa.PublicKey); ok && (rk.N.BitLen() < 2048 || rk.E < 3 || rk.E%2 == 0) {
+		if rk, ok := k.Key.(*rsa.PublicKey); ok && (rk.N.BitLen() < 2048 || rk.N.BitLen() > 4096 ||
+			rk.E < 3 || rk.E%2 == 0 || int64(rk.E) >= 1<<31) {
 			continue
 		}
 		out = append(out, k)
@@ -107,6 +126,27 @@ func ParseJWKS(b []byte) ([]jose.JSONWebKey, error) {
 		return nil, ErrNoKeys
 	}
 	return out, nil
+}
+
+// exactPublicMembers drops private members and refuses a key whose member
+// names differ only in case from ones go-jose reads.
+func exactPublicMembers(r json.RawMessage) (json.RawMessage, bool) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(r, &m) != nil {
+		return nil, false
+	}
+	for name := range m {
+		for _, want := range jwkMembers {
+			if name != want && strings.EqualFold(name, want) {
+				return nil, false
+			}
+		}
+	}
+	for _, name := range privateMembers {
+		delete(m, name)
+	}
+	out, err := json.Marshal(m)
+	return out, err == nil
 }
 
 func nullMember(r json.RawMessage, names ...string) bool {

@@ -736,22 +736,23 @@ def with_sig(token: str, sig: bytes) -> str:
     return f"{h}.{p}.{b64u(sig)}"
 
 
-def fixture_ps256() -> str:
+def fixture_ps256(salt: int = 32) -> str:
     """PS256 signatures are randomised, so one token is generated once and kept as a fixture."""
+    name = "ps256" if salt == 32 else f"ps256_salt{salt}"
     data = json.loads(FIXTURES.read_text()) if FIXTURES.exists() else {}
-    if "ps256" not in data:
+    if name not in data:
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import padding
 
         from jose import private_key
 
         hdr = canonical({"typ": WAG_TYP, "alg": "PS256", "kid": RS["kid"]})
-        si = f"{b64u(hdr.encode())}.{b64u(canonical(claims(jti='ps256-fixture')).encode())}"
-        sig = private_key(RS).sign(si.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+        si = f"{b64u(hdr.encode())}.{b64u(canonical(claims(jti=name.replace('_', '-') + '-fixture')).encode())}"
+        sig = private_key(RS).sign(si.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=salt),
                                    hashes.SHA256())
-        data["ps256"] = si + "." + b64u(sig)
+        data[name] = si + "." + b64u(sig)
         FIXTURES.write_text(json.dumps(data, indent=2) + "\n")
-    return str(data["ps256"])
+    return str(data[name])
 
 
 def exact_size_token(size: int) -> str:
@@ -975,6 +976,25 @@ def build_revision_cases() -> None:
          registrations=[reg(jwks={"keys": [{k: v for k, v in public_jwk(RS).items() if k != "alg"}]},
                             algorithms=["PS256"])],
          tags=("keys", "accept"))
+    ps_reg = [reg(jwks={"keys": [{k: v for k, v in public_jwk(RS).items() if k != "alg"}]}, algorithms=["PS256"])]
+    case("ps256-salt-64", "PS256 with a 64-byte salt: the salt must be 32 bytes (the hash length).",
+         step(fixture_ps256(64), fail("signature_invalid")), registrations=ps_reg, tags=("sig",))
+    case("header-nonce-number", "An unknown header member such as a numeric nonce is ignored.",
+         step(tok(nonce=1), ok()), tags=("header", "accept"))
+    case("key-with-private-members", "A published private JWK is used for its public part.",
+         step(good, ok()), registrations=[reg(jwks={"keys": [dict(K1)]})], tags=("keys", "accept"))
+    rs_pub = public_jwk(RS)
+    big_e = dict(rs_pub, kid="rsa-big-e", e=b64u((2**31 + 1).to_bytes(4, "big")))
+    big_n = dict(rs_pub, kid="rsa-4104", n=b64u(b"\xc1" + b"\x01" * 512))
+    upper = dict(public_jwk(K2), kid="upper-case")
+    upper["KTY"] = upper.pop("kty")
+    bounded = {"keys": [big_e, big_n, upper, public_jwk(K1)]}
+    for kid, desc, signer in (("rsa-big-e", "an RSA key with exponent 2^31 + 1", RS),
+                              ("rsa-4104", "an RSA modulus over 4096 bits", RS),
+                              ("upper-case", "a key spelling kty as KTY", K2)):
+        case(f"key-skipped-{kid}", f"A grant naming {desc} finds no key.",
+             step(compact(header(signer, kid=kid), claims(), signer), fail("key_not_found")),
+             registrations=[reg(jwks=bounded, algorithms=["ES256", "RS256"])], tags=("keys",))
     case("signature-all-zero", "ES256 r = s = 0 (CVE-2022-21449).", step(with_sig(good, b"\x00" * 64),
                                                                          fail("signature_invalid")), tags=("sig",))
     case("signature-empty", "Empty signature segment.", step(f"{h}.{p}.", fail("signature_invalid")), tags=("sig",))
