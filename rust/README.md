@@ -1,10 +1,15 @@
 # oauth-wag for Rust
 
-Verify and sign **Workload Authorization Grants (WAG)**
-([draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant)):
-the OAuth jwt-bearer profile that AI-agent platforms (Claude Managed Agents,
-Claude Tag, and others) use to give each agent its own short-lived identity at
-your authorization server, without registering each agent.
+Verify and sign **Workload Authorization Grants (WAG)**: the OAuth jwt-bearer
+profile that gives each AI agent its own short-lived identity at your
+authorization server, without registering each agent.
+
+**Workload Authorization Grants are live in Claude today**: in public beta in
+[Claude Tag](https://claude.com/docs/claude-tag/admins/federated-access/authorization-server)
+and in beta in [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/accept-workload-authorization-grants).
+WAG is being standardised at the IETF as
+[draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant),
+co-authored by people from Anthropic, OpenAI, Okta, Ping Identity and Defakto.
 
 - Crypto on [`ring`](https://crates.io/crates/ring); no `unsafe`.
 - Same behaviour as the Python, TypeScript and Go libraries: every one passes the

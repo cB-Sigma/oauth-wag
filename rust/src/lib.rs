@@ -1,7 +1,7 @@
-//! Verify and sign **Workload Authorization Grants (WAG)**
-//! ([draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant)):
-//! the OAuth jwt-bearer profile that AI-agent platforms use to give each agent its own
-//! short-lived identity at your authorization server.
+//! Verify and sign **Workload Authorization Grants (WAG)**: the OAuth jwt-bearer profile that
+//! gives each AI agent its own short-lived identity at your authorization server. WAG is live in
+//! Claude (Claude Tag, Claude Managed Agents) and is being standardised at the IETF as
+//! [draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/html/draft-carleton-workload-authz-grant).
 //!
 //! ```no_run
 //! use oauth_wag::{KeySourceConfig, Policy, Registration, Verifier, VerifierConfig, VerifyRequest};
