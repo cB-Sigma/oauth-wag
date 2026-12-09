@@ -93,6 +93,11 @@ class Verifier:
     _sources: dict[str, KeySource] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        for name in ("clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval"):
+            v = getattr(self, name)
+            # 30 and 30.0 are the same JSON number
+            if isinstance(v, float) and v.is_integer() and abs(v) < 9e15:
+                object.__setattr__(self, name, int(v))
         try:
             check_issuer_url(self.issuer, allow_loopback_http=True)
             if self.token_endpoint is not None:

@@ -180,9 +180,9 @@ export function jwkShape(jwk: unknown): PublicKey {
   if (typeof jwk !== "object" || jwk === null || Array.isArray(jwk)) throw new Error("JWK is not an object");
   const j = jwk as Jwk;
   const { kty, kid, alg, use } = j;
-  if (kid !== undefined && typeof kid !== "string") throw new Error("kid is not a string");
-  if (alg !== undefined && typeof alg !== "string") throw new Error("alg is not a string");
-  if (use !== undefined && use !== "sig") throw new Error("key is not a signature key");
+  if ("kid" in j && typeof kid !== "string") throw new Error("kid is not a string");
+  if ("alg" in j && typeof alg !== "string") throw new Error("alg is not a string");
+  if ("use" in j && use !== "sig") throw new Error("key is not a signature key");
   const ops = j.key_ops;
   if (ops !== undefined && (!Array.isArray(ops) || !ops.includes("verify"))) throw new Error("key_ops excludes verify");
   const pub: Jwk = {};
@@ -211,7 +211,10 @@ export function jwkShape(jwk: unknown): PublicKey {
   } else if (kty === "RSA") {
     const n = need("n");
     if (bitLength(n) < 2048) throw new Error("RSA keys must be at least 2048 bits");
-    need("e");
+    const e = need("e");
+    if (e.length === 0 || (e[e.length - 1]! & 1) === 0 || (bitLength(e) <= 2 && e[e.length - 1]! < 3)) {
+      throw new Error("RSA exponent must be odd and at least 3");
+    }
     algs = ["RS256", "PS256"];
     rsaBytes = Math.ceil(bitLength(n) / 8);
   } else {

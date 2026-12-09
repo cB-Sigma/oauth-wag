@@ -307,6 +307,8 @@ class Registration:
             object.__setattr__(reg, "aud_tenants", _str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
             if not reg.aud_tenants:
                 raise ConfigError("policy_invalid", f"registration {rid}: aud_tenants must not be empty (omit it)")
+        if isinstance(reg.max_lifetime, float) and reg.max_lifetime.is_integer() and abs(reg.max_lifetime) < 9e15:
+            object.__setattr__(reg, "max_lifetime", int(reg.max_lifetime))
         if reg.max_lifetime is not None and (
             isinstance(reg.max_lifetime, bool) or not isinstance(reg.max_lifetime, int) or reg.max_lifetime <= 0
         ):
