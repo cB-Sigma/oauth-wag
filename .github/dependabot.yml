@@ -11,3 +11,7 @@ updates:
     directory: /spec/generator
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /python
+    schedule:
+      interval: weekly
