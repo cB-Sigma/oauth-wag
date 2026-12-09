@@ -22,6 +22,11 @@
  * {@link WagError} with the reason table {@link IDJAG_REASONS}. `check` verifies without spending the
  * `jti`; `consume` spends it; `verify` does both.
  *
+ * Development only: the option `allowLoopback` (JSON `allow_loopback`, off by default, D-I7) admits
+ * mock IdPs at `http://localhost`, `http://127.0.0.1` or `http://[::1]` (issuer, `jwks_uri` and
+ * discovery) and lets the default fetcher GET them over http. Every other URL still needs https.
+ * Never enable it in production.
+ *
  * @module
  */
 
@@ -29,13 +34,13 @@ import { b64uEncode } from "./b64.js";
 import { checkAlgorithms, checkIssuerUrl, checkKeySource, isObj, strList, type TenantPin } from "./config.js";
 import { ConfigError, IDJAG_REASONS, JoseError, SignError, WagError, type IdJagReason, type OAuthError } from "./errors.js";
 import { encodeCompact, isSupportedAlg, parseCompact, verifySignature, type Alg, type Jwk, type ParsedJws, type SigningKey } from "./jose.js";
-import { defaultFetcher, KeySource, type Fetcher } from "./keys.js";
+import { defaultFetcher, FETCH_TIMEOUT_MS, KeySource, loopbackFetcher, type Fetcher } from "./keys.js";
 import { IDJAG_GRANT_PROFILE } from "./metadata.js";
 import { MemoryReplayStore, replayKey, type ReplayStore } from "./replay.js";
 import { MAX_TTL } from "./sign.js";
 import { MAX_CLOCK_SKEW, WAG_TYP, checkRequestParams, claimMatches, has, isNum, normTyp, req, reqNum, reqStr, splitScope } from "./verify.js";
 
-export { IDJAG_GRANT_PROFILE, IDJAG_REASONS };
+export { IDJAG_GRANT_PROFILE, IDJAG_REASONS, loopbackFetcher };
 export type { IdJagReason };
 
 export const IDJAG_TYP = "oauth-id-jag+jwt";
@@ -163,7 +168,7 @@ function validatedPolicy(p: unknown, id: string, trustEmail: boolean, trustAudSu
 }
 
 /** Validate in the documented order (design-idjag.md section 3). */
-function resolveRegistration(input: IdJagRegistration): ResolvedIdJagRegistration {
+function resolveRegistration(input: IdJagRegistration, allowLoopback: boolean): ResolvedIdJagRegistration {
   if (!isObj(input)) throw new ConfigError("policy_invalid", "registration must be an object");
   for (const [k, v] of Object.entries(input)) {
     if (!KNOWN_REG.has(k)) throw new ConfigError("policy_invalid", `unknown registration field ${k}`);
@@ -176,11 +181,11 @@ function resolveRegistration(input: IdJagRegistration): ResolvedIdJagRegistratio
     throw new ConfigError("tenant_required", `registration ${id}: a multi_tenant registration needs a tenant`);
   }
   try {
-    checkIssuerUrl(input.issuer);
+    checkIssuerUrl(input.issuer, "issuer", allowLoopback);
   } catch (e) {
     throw new ConfigError("issuer_invalid", `registration ${id}: ${(e as Error).message}`);
   }
-  checkKeySource(id, input.jwks, input.jwks_uri, input.discovery);
+  checkKeySource(id, input.jwks, input.jwks_uri, input.discovery, allowLoopback);
   const algorithms: unknown = input.algorithms ?? DEFAULT_ALGORITHMS;
   checkAlgorithms(id, algorithms);
   if (input.policy === undefined || input.policy === null) {
@@ -316,6 +321,14 @@ export interface IdJagVerifierOptions {
   maxLifetime?: number;
   keyCacheTtl?: number;
   keyRefetchInterval?: number;
+  /**
+   * **Development only** (D-I7, default false). Registration issuers and their `jwks_uri` /
+   * discovery-derived key URLs may also be `http://localhost`, `http://127.0.0.1` or `http://[::1]`
+   * (local test IdPs), and the default fetcher GETs those over http. Any other http URL is still
+   * refused. Never enable it in production.
+   */
+  allowLoopback?: boolean;
+  /** GET function (default {@link defaultFetcher}, or {@link loopbackFetcher} with `allowLoopback`). */
   fetcher?: Fetcher;
   /** Current Unix time in seconds. */
   clock?: () => number;
@@ -331,6 +344,8 @@ export interface IdJagVerifierConfig {
   max_lifetime?: number;
   key_cache_ttl?: number;
   key_refetch_interval?: number;
+  /** Development only: see {@link IdJagVerifierOptions.allowLoopback}. */
+  allow_loopback?: boolean;
 }
 
 interface Pending {
@@ -389,15 +404,17 @@ export class IdJagVerifier {
     for (const [name, v] of [["keyCacheTtl", cacheTtl], ["keyRefetchInterval", refetch]] as const) {
       if (!(Number.isInteger(v) && v >= 1)) throw new ConfigError("verifier_invalid", `${name} must be an integer of at least 1`);
     }
+    const allowLoopback = opts.allowLoopback ?? false;
+    if (typeof allowLoopback !== "boolean") throw new ConfigError("verifier_invalid", "allowLoopback must be a boolean");
     if (!Array.isArray(opts.registrations)) throw new ConfigError("verifier_invalid", "registrations must be a list");
-    this.regs = Object.freeze(opts.registrations.map(resolveRegistration));
+    this.regs = Object.freeze(opts.registrations.map((r) => resolveRegistration(r, allowLoopback)));
     checkUnambiguousPins(this.regs);
-    for (const r of this.regs) this.sources.set(r.id, new KeySource(r, cacheTtl, refetch));
+    for (const r of this.regs) this.sources.set(r.id, new KeySource(r, cacheTtl, refetch, FETCH_TIMEOUT_MS, allowLoopback));
     this.replayStore = opts.replayStore ?? new MemoryReplayStore();
     if (typeof this.replayStore?.insertIfAbsent !== "function") {
       throw new ConfigError("verifier_invalid", "replayStore must implement insertIfAbsent");
     }
-    this.fetcher = opts.fetcher ?? defaultFetcher;
+    this.fetcher = opts.fetcher ?? (allowLoopback ? loopbackFetcher : defaultFetcher);
     this.clock = opts.clock ?? (() => Date.now() / 1000);
     Object.freeze(this);
   }
@@ -409,7 +426,7 @@ export class IdJagVerifier {
     extra: Pick<IdJagVerifierOptions, "replayStore" | "fetcher" | "clock"> = {},
   ): IdJagVerifier {
     if (!isObj(v)) throw new ConfigError("verifier_invalid", "verifier settings must be an object");
-    const known = ["issuer", "resources", "require_resource", "single_use", "clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval"];
+    const known = ["issuer", "resources", "require_resource", "single_use", "clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval", "allow_loopback"];
     for (const [k, val] of Object.entries(v)) {
       if (!known.includes(k)) throw new ConfigError("verifier_invalid", `unknown verifier field ${k}`);
       if (val === null) throw new ConfigError("verifier_invalid", `${k} must not be null`);
@@ -424,6 +441,7 @@ export class IdJagVerifier {
       maxLifetime: v.max_lifetime,
       keyCacheTtl: v.key_cache_ttl,
       keyRefetchInterval: v.key_refetch_interval,
+      allowLoopback: v.allow_loopback,
       registrations,
       ...extra,
     });

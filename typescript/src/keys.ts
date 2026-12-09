@@ -20,6 +20,26 @@ export type Fetcher = (url: string) => Promise<HttpResponse>;
 /** GET over https with no redirects, a 5 s timeout and a 1 MiB limit, using global fetch. */
 export const defaultFetcher: Fetcher = async (url) => {
   if (!url.startsWith("https://")) throw new Error("only https URLs are fetched");
+  return get(url);
+};
+
+/**
+ * Development only (ID-JAG `allowLoopback`, D-I7): {@link defaultFetcher} that also GETs
+ * `http://localhost`, `http://127.0.0.1` and `http://[::1]` URLs. Every other non-https URL is
+ * refused before any network access.
+ */
+export const loopbackFetcher: Fetcher = async (url) => {
+  if (!url.startsWith("https://")) {
+    try {
+      checkIssuerUrl(url, "url", true);
+    } catch {
+      throw new Error("only https URLs and http loopback URLs are fetched");
+    }
+  }
+  return get(url);
+};
+
+async function get(url: string): Promise<HttpResponse> {
   const res = await fetch(url, {
     redirect: "manual",
     headers: { accept: "application/json" },
@@ -49,7 +69,7 @@ export const defaultFetcher: Fetcher = async (url) => {
     off += c.length;
   }
   return { status: 200, body };
-};
+}
 
 /** OIDC: append to the issuer; RFC 8414: insert before the path. One terminating "/" is removed. */
 export function discoveryUrl(issuer: string, kind: "openid" | "oauth"): string {
@@ -112,6 +132,8 @@ export class KeySource {
     private readonly refetchInterval: number,
     /** Deadline for each fetch, so an injected fetcher that never settles cannot stall later refreshes. */
     private readonly fetchDeadlineMs: number = FETCH_TIMEOUT_MS,
+    /** ID-JAG development option: a discovery document may name an http loopback jwks_uri. */
+    private readonly allowLoopback = false,
   ) {
     if (reg.jwks !== undefined) this.staticKeys = parseJwks(reg.jwks);
   }
@@ -137,7 +159,7 @@ export class KeySource {
         const d = doc as Record<string, unknown>;
         if (d.issuer !== this.reg.issuer) throw new Unavailable("discovery document issuer does not match the registration");
         try {
-          checkIssuerUrl(d.jwks_uri, "jwks_uri", false, true);
+          checkIssuerUrl(d.jwks_uri, "jwks_uri", this.allowLoopback, true);
         } catch {
           throw new Unavailable("discovery document has no https jwks_uri");
         }

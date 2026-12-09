@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -249,5 +251,63 @@ func TestPolicyRound3Rules(t *testing.T) {
 		if !errors.As(err, &ce) || ce.Code != "policy_invalid" {
 			t.Errorf("%s: %v; want policy_invalid", name, err)
 		}
+	}
+}
+
+// publicHTTPDiscovery serves one discovery document naming a non-loopback
+// http jwks_uri and records every URL requested.
+type publicHTTPDiscovery struct {
+	mu   sync.Mutex
+	urls []string
+}
+
+func (p *publicHTTPDiscovery) RoundTrip(r *http.Request) (*http.Response, error) {
+	p.mu.Lock()
+	p.urls = append(p.urls, r.URL.String())
+	p.mu.Unlock()
+	body := `{"issuer":"` + idp + `","jwks_uri":"http://idp.example.com/jwks"}`
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+}
+
+func TestAllowLoopbackStillRefusesNonLoopbackHTTP(t *testing.T) {
+	verifier := json.RawMessage(`{"issuer":"` + as + `","resources":["` + res + `"],"allow_loopback":true}`)
+	store := replay.NewMemory(0)
+	// Config time: a non-loopback http issuer or jwks_uri stays refused.
+	for reg, code := range map[string]string{
+		`{"id":"corp","issuer":"http://idp.example.com","discovery":"oauth","policy":{}}`:           "issuer_invalid",
+		`{"id":"corp","issuer":"` + idp + `","jwks_uri":"http://idp.example.com/jwks","policy":{}}`: "keys_missing",
+		`{"id":"corp","issuer":"http://127.0.0.1.nip.io","discovery":"oauth","policy":{}}`:          "issuer_invalid",
+	} {
+		_, err := idjag.FromConfig(verifier, []json.RawMessage{json.RawMessage(reg)}, config.Options{Replay: store})
+		var ce *config.Error
+		if !errors.As(err, &ce) || ce.Code != code {
+			t.Errorf("%s: got %v, want %s", reg, err, code)
+		}
+	}
+	// Fetch time: discovery naming a non-loopback http jwks_uri is
+	// keys_unavailable, and that URL is never requested.
+	rt := &publicHTTPDiscovery{}
+	pk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	v, err := idjag.FromConfig(verifier,
+		[]json.RawMessage{json.RawMessage(`{"id":"corp","issuer":"` + idp + `","discovery":"oauth","policy":{}}`)},
+		config.Options{Replay: store, HTTPClient: &http.Client{Transport: rt}, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := idjag.Sign(jose.JSONWebKey{Key: pk, KeyID: "k1", Algorithm: "ES256"}, idp, "user-1", as, client, idjag.WithNow(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.Check(context.Background(), tok, idjag.Request{ClientID: ptr(client)})
+	if wag.AsError(err).Reason != wag.ReasonKeysUnavailable {
+		t.Fatalf("got %v, want keys_unavailable", err)
+	}
+	want := []string{"https://idp.example.com/.well-known/oauth-authorization-server"}
+	if strings.Join(rt.urls, " ") != strings.Join(want, " ") {
+		t.Fatalf("requested %v, want %v", rt.urls, want)
 	}
 }

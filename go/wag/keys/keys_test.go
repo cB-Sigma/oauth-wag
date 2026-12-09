@@ -72,6 +72,19 @@ func TestRemoteOptions(t *testing.T) {
 	}
 	if _, err := NewRemote(RemoteOptions{JWKSURI: "http://localhost/jwks", AllowHTTP: true}); err != nil {
 		t.Fatal(err)
+	} // AllowLoopbackHTTP (ID-JAG allow_loopback): exactly the loopback hosts.
+	for _, u := range []string{"http://localhost/jwks", "http://127.0.0.1:8443/jwks", "http://[::1]:8443/jwks", "http://[::1]"} {
+		if _, err := NewRemote(RemoteOptions{JWKSURI: u, AllowLoopbackHTTP: true}); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+		if _, err := NewRemote(RemoteOptions{Discovery: true, Issuer: u, AllowLoopbackHTTP: true}); err != nil {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	for _, u := range []string{"http://idp.example.com/jwks", "http://127.0.0.1.nip.io/jwks", "http://10.0.0.1/jwks", "http://localhost.example.com/jwks"} {
+		if _, err := NewRemote(RemoteOptions{JWKSURI: u, AllowLoopbackHTTP: true}); err == nil {
+			t.Errorf("%s accepted", u)
+		}
 	}
 }
 

@@ -272,3 +272,78 @@ fn dispatch_on_typ() {
     assert_eq!(dispatch(&wag), Dispatch::Wag);
     assert_eq!(dispatch("x.y"), Dispatch::None);
 }
+
+/// Records every URL and serves one discovery document naming a non-loopback http jwks_uri.
+struct PublicHttpDiscovery(std::sync::Mutex<Vec<String>>);
+
+impl Fetcher for PublicHttpDiscovery {
+    fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
+        self.0.lock().unwrap().push(url.to_string());
+        let body = json!({"issuer": IDP, "jwks_uri": "http://idp.example.com/jwks"});
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 200,
+                body: serde_json::to_vec(&body).unwrap(),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn allow_loopback_still_refuses_non_loopback_http() {
+    let cfg = IdJagVerifierConfig::from_json(
+        &json!({"issuer": AS, "resources": [RES], "allow_loopback": true}),
+    )
+    .unwrap();
+    assert!(cfg.allow_loopback);
+    // config time: a public http jwks_uri stays keys_missing
+    let e = IdJagVerifier::builder(cfg.clone())
+        .registration_json(&json!({"id": "corp", "issuer": IDP,
+            "jwks_uri": "http://idp.example.com/jwks", "policy": {}}))
+        .build()
+        .unwrap_err();
+    assert_eq!(e.code, ConfigErrorCode::KeysMissing);
+    // fetch time: discovery naming a public http jwks_uri is keys_unavailable, never fetched
+    let fetcher = Arc::new(PublicHttpDiscovery(Default::default()));
+    let v = IdJagVerifier::builder(cfg)
+        .registration_json(
+            &json!({"id": "corp", "issuer": IDP, "discovery": "oauth", "policy": {}}),
+        )
+        .fetcher(fetcher.clone())
+        .build()
+        .unwrap();
+    let key = SigningKey::generate("ES256", Some("k1")).unwrap();
+    let e = v
+        .check(
+            &grant(&key, 1000),
+            &IdJagRequest {
+                client_id: Some(CLIENT),
+                now: Some(1000.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.reason, Reason::KeysUnavailable);
+    assert_eq!(
+        *fetcher.0.lock().unwrap(),
+        vec![format!("{IDP}/.well-known/oauth-authorization-server")]
+    );
+}
+
+#[cfg(feature = "reqwest")]
+#[tokio::test]
+async fn loopback_reqwest_fetcher_refuses_non_loopback_http_before_the_network() {
+    let lb = ReqwestFetcher::loopback().unwrap();
+    for url in [
+        "http://idp.example.com/jwks",
+        "http://127.0.0.1.nip.io/jwks",
+        "http://10.0.0.1/jwks",
+    ] {
+        let e = lb.get(url).await.unwrap_err();
+        assert!(e.contains("loopback"), "{url}: {e}");
+    }
+    let plain = ReqwestFetcher::new().unwrap();
+    let e = plain.get("http://127.0.0.1:1/jwks").await.unwrap_err();
+    assert!(e.contains("only https"), "{e}");
+}

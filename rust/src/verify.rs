@@ -259,6 +259,20 @@ pub(crate) fn default_fetcher() -> Arc<dyn Fetcher> {
     Arc::new(NoFetcher)
 }
 
+/// The default fetcher of an ID-JAG verifier with `allow_loopback` (development only).
+#[cfg(feature = "reqwest")]
+pub(crate) fn default_loopback_fetcher() -> Arc<dyn Fetcher> {
+    match crate::keys::ReqwestFetcher::loopback() {
+        Ok(f) => Arc::new(f),
+        Err(_) => Arc::new(NoFetcher),
+    }
+}
+
+#[cfg(not(feature = "reqwest"))]
+pub(crate) fn default_loopback_fetcher() -> Arc<dyn Fetcher> {
+    Arc::new(NoFetcher)
+}
+
 /// An integer setting: JSON integers and integral floats (30 and 30.0 are the same JSON number).
 pub(crate) fn json_int(v: &Value) -> Option<i64> {
     v.as_i64().or_else(|| {

@@ -267,7 +267,8 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
 }
 
 /** Exactly one usable key source (`keys_missing`). Shared by WAG and ID-JAG registrations. */
-export function checkKeySource(id: string, jwks: unknown, jwksUri: unknown, discovery: unknown): void {
+/** Exactly one usable key source; `allowLoopback` (ID-JAG development option) admits an http loopback jwks_uri. */
+export function checkKeySource(id: string, jwks: unknown, jwksUri: unknown, discovery: unknown, allowLoopback = false): void {
   const sources = [jwks !== undefined, jwksUri !== undefined, discovery !== undefined].filter(Boolean).length;
   if (sources !== 1) throw new ConfigError("keys_missing", `registration ${id}: set exactly one of jwks, jwks_uri, discovery`);
   if (jwks !== undefined) {
@@ -284,7 +285,7 @@ export function checkKeySource(id: string, jwks: unknown, jwksUri: unknown, disc
   }
   if (jwksUri !== undefined) {
     try {
-      checkIssuerUrl(jwksUri, "jwks_uri", false, true);
+      checkIssuerUrl(jwksUri, "jwks_uri", allowLoopback, true);
     } catch (e) {
       throw new ConfigError("keys_missing", `registration ${id}: ${(e as Error).message}`);
     }

@@ -2,6 +2,12 @@
 
 Each `## X.Y.Z` section is the top of that version's GitHub release notes: the release workflow puts it above GitHub's generated list of pull requests, and refuses to release a version without a section here. Collect changes under `## Unreleased
 
+## Unreleased
+
+New:
+
+* ID-JAG: the verifier setting `allow_loopback` (**development only**, off by default; D-I7) admits mock IdPs at `http://localhost`, `http://127.0.0.1` or `http://[::1]` as registration issuers, `jwks_uri` and discovery, and lets the default key fetchers GET them over http (Python `allow_loopback`, TypeScript `allowLoopback`, Rust `IdJagVerifierConfig::allow_loopback` and `ReqwestFetcher::loopback`, Go `Options.AllowLoopbackHTTP` and `keys.RemoteOptions.AllowLoopbackHTTP`). Every other http URL is still refused.
+
 ## 0.3.0
 
 **oauth-wag** now accepts three ways for an authorization server to admit callers it has never registered: **WAG** (an agent as itself), **ID-JAG** (a client acting for a person, vouched for by the person's enterprise identity provider) and **CIMD** (a client identified by the URL of its metadata document). See [WAG, ID-JAG or CIMD?](https://cb-sigma.github.io/oauth-wag/guides/choosing/).

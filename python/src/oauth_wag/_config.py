@@ -306,8 +306,11 @@ class Registration:
         return reg
 
 
-def check_key_source(rid: str, jwks: Any, jwks_uri: Any, discovery: Any) -> None:
-    """Exactly one usable key source (``keys_missing``). Shared by WAG and ID-JAG registrations."""
+def check_key_source(rid: str, jwks: Any, jwks_uri: Any, discovery: Any, *, allow_loopback: bool = False) -> None:
+    """Exactly one usable key source (``keys_missing``). Shared by WAG and ID-JAG registrations.
+
+    ``allow_loopback`` (ID-JAG development option only) also admits an http loopback ``jwks_uri``.
+    """
     sources = [jwks is not None, jwks_uri is not None, discovery is not None]
     if sum(sources) != 1:
         raise ConfigError("keys_missing", f"registration {rid}: set exactly one of jwks, jwks_uri, discovery")
@@ -320,7 +323,7 @@ def check_key_source(rid: str, jwks: Any, jwks_uri: Any, discovery: Any) -> None
             raise ConfigError("keys_missing", f"registration {rid}: the JWK Set has no usable key")
     if jwks_uri is not None:
         try:
-            check_issuer_url(jwks_uri, "jwks_uri", allow_query=True)
+            check_issuer_url(jwks_uri, "jwks_uri", allow_query=True, allow_loopback_http=allow_loopback)
         except ValueError as exc:
             raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
     if discovery not in (None, "openid", "oauth"):
