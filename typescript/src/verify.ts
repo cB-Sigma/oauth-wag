@@ -84,6 +84,7 @@ export class Verifier {
 
   /** @throws ConfigError if the configuration is unsafe (see docs/design.md). */
   constructor(opts: VerifierOptions) {
+    if (typeof opts?.issuer !== "string") throw new ConfigError("issuer_invalid", "issuer is required");
     try {
       checkIssuerUrl(opts.issuer, "issuer", true);
       if (opts.tokenEndpoint !== undefined) checkIssuerUrl(opts.tokenEndpoint, "token_endpoint", true);
@@ -111,9 +112,14 @@ export class Verifier {
     for (const r of this.regs) {
       this.sources.set(r.id, new KeySource(r, cacheTtl, refetch));
     }
+    Object.freeze(this.regs);
     this.replayStore = opts.replayStore ?? new MemoryReplayStore();
+    if (typeof this.replayStore.insertIfAbsent !== "function") {
+      throw new ConfigError("verifier_invalid", "replayStore must implement insertIfAbsent");
+    }
     this.fetcher = opts.fetcher ?? defaultFetcher;
     this.clock = opts.clock ?? (() => Date.now() / 1000);
+    Object.freeze(this);
   }
 
   /** Build from the JSON shape used by the test vectors (and config files). */

@@ -155,16 +155,20 @@ export function parseStrictJson(text: string): unknown {
   return v;
 }
 
+/** No unpaired surrogates and no Unicode noncharacters (RFC 7493 2.1). */
 function isWellFormed(s: string): boolean {
   for (let k = 0; k < s.length; k++) {
     const c = s.charCodeAt(k);
+    let cp = c;
     if (c >= 0xd800 && c <= 0xdbff) {
       const d = s.charCodeAt(k + 1);
       if (!(d >= 0xdc00 && d <= 0xdfff)) return false;
+      cp = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
       k++;
     } else if (c >= 0xdc00 && c <= 0xdfff) {
       return false;
     }
+    if ((cp >= 0xfdd0 && cp <= 0xfdef) || (cp & 0xfffe) === 0xfffe) return false;
   }
   return true;
 }

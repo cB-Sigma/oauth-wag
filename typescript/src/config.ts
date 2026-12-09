@@ -17,7 +17,12 @@ const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
  * `allowLoopbackHttp` also admits http://localhost (127.0.0.1, [::1]) for a local authorization
  * server; never for a Workload Identity Provider.
  */
-export function checkIssuerUrl(value: unknown, what = "issuer", allowLoopbackHttp = false): asserts value is string {
+export function checkIssuerUrl(
+  value: unknown,
+  what = "issuer",
+  allowLoopbackHttp = false,
+  allowQuery = false,
+): asserts value is string {
   if (typeof value !== "string") throw new Error(`${what} must be a string`);
   let u: URL;
   try {
@@ -26,7 +31,7 @@ export function checkIssuerUrl(value: unknown, what = "issuer", allowLoopbackHtt
     throw new Error(`${what} must be an https URL: ${JSON.stringify(value).slice(0, 80)}`);
   }
   const schemeOk = u.protocol === "https:" || (allowLoopbackHttp && u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname));
-  if (!schemeOk || !u.hostname || value.includes("?") || value.includes("#") || value.includes("@")) {
+  if (!schemeOk || !u.hostname || (value.includes("?") && !allowQuery) || value.includes("#") || value.includes("@")) {
     throw new Error(`${what} must be an https URL without query or fragment: ${JSON.stringify(value).slice(0, 80)}`);
   }
 }
@@ -159,7 +164,8 @@ function constrainsAgents(p: Policy, tenantClaim: string | undefined): boolean {
 /** Apply the profile and validate in the documented order (docs/design.md section 3). */
 export function resolveRegistration(input: Registration): ResolvedRegistration {
   if (!isObj(input)) throw new ConfigError("policy_invalid", "registration must be an object");
-  const id = String(input.id);
+  if (typeof input.id !== "string" || !input.id) throw new ConfigError("policy_invalid", "registration id must be a non-empty string");
+  const id = input.id;
   for (const k of Object.keys(input)) {
     if (!KNOWN_REG.has(k)) throw new ConfigError("policy_invalid", `registration ${id}: unknown field ${k}`);
   }
@@ -237,7 +243,7 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
   }
   if (r.jwks_uri !== undefined) {
     try {
-      checkIssuerUrl(r.jwks_uri, "jwks_uri");
+      checkIssuerUrl(r.jwks_uri, "jwks_uri", false, true);
     } catch (e) {
       throw new ConfigError("keys_missing", `registration ${id}: ${(e as Error).message}`);
     }
@@ -261,7 +267,10 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
       throw new ConfigError("policy_invalid", `registration ${id}: a tenant pin needs a claim and a non-empty value`);
     }
   }
-  if (r.aud_tenants !== undefined) r.aud_tenants = strList(r.aud_tenants, `registration ${id}: aud_tenants`);
+  if (r.aud_tenants !== undefined) {
+    r.aud_tenants = strList(r.aud_tenants, `registration ${id}: aud_tenants`);
+    if (r.aud_tenants.length === 0) throw new ConfigError("policy_invalid", `registration ${id}: aud_tenants must not be empty (omit it)`);
+  }
   if (r.max_lifetime !== undefined && !(Number.isInteger(r.max_lifetime) && r.max_lifetime > 0)) {
     throw new ConfigError("policy_invalid", `registration ${id}: max_lifetime must be a positive integer`);
   }
