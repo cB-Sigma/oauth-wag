@@ -185,8 +185,10 @@ must produce the same reason code for the same input; the vectors enforce it.
    `kid`, if present, must be a non-empty string, else **key_not_found**. A
    key *fits* `alg` when its type and curve can produce it and its `alg`, if
    set, equals it. Keys with `use` other than `sig`, `key_ops` that is not an
-   array containing `verify`, unknown `kty`/`crv`, invalid points, or RSA moduli under 2048 bits
-   are skipped. With `kid`: every fitting key with exactly that `kid` (a key
+   array containing `verify`, unknown `kty`/`crv`, invalid points, RSA moduli
+   outside 2048–4096 bits, or RSA exponents that are even, under 3 or at least
+   2^31 are skipped. Member names are exact (`KTY` is not `kty`); private
+   members (`d`, `p`, `q`, …) are ignored and the public part is used. With `kid`: every fitting key with exactly that `kid` (a key
    without `kid` never matches); if no key has that `kid` at all, a refresh may
    be attempted (section 8) and the selection repeated. Without `kid`: exactly
    one fitting key, never a refresh. No candidate → **key_not_found**.
@@ -426,6 +428,13 @@ ttl`). Store errors fail closed.
   lifetimes, reserved tenant claims) so all four languages agree; the gateway
   keeps them as its own policy. Very large integer settings saturate instead of
   overflowing.
+* **D16 RSA key bounds every backend can honour.** Go's `crypto/rsa` refuses
+  exponents of 2^31 or more and go-jose moduli over 4096 bits, while other
+  backends accept them; so every language now skips such keys instead of one
+  failing at the signature. Real issuers use `e = 65537` and 2048–4096-bit
+  keys. Go verifies signatures with the standard library directly (not
+  go-jose's JWS parser), so PS256 enforces the 32-byte salt and unknown header
+  members such as a numeric `nonce` are ignored as elsewhere.
 * **D12 MCP helpers only mint tokens for their own resource** and require
   `require_resource`, so a token for this server can never be minted for
   another audience.
