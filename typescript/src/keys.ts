@@ -26,18 +26,29 @@ export const defaultFetcher: Fetcher = async (url) => {
 /**
  * Development only (ID-JAG `allowLoopback`, D-I7): {@link defaultFetcher} that also GETs
  * `http://localhost`, `http://127.0.0.1` and `http://[::1]` URLs. Every other non-https URL is
- * refused before any network access.
+ * refused before any network access. On Node, loopback http goes through `node:http` directly
+ * (never through a proxy configured by `NODE_USE_ENV_PROXY`/`HTTP_PROXY`), with no redirects,
+ * the 5 s deadline and the 1 MiB cap; other runtimes use global `fetch` (make sure no proxy
+ * applies to loopback there).
  */
 export const loopbackFetcher: Fetcher = async (url) => {
-  if (!url.startsWith("https://")) {
-    try {
-      checkIssuerUrl(url, "url", true);
-    } catch {
-      throw new Error("only https URLs and http loopback URLs are fetched");
-    }
+  if (url.startsWith("https://")) return get(url);
+  try {
+    checkIssuerUrl(url, "url", true);
+  } catch {
+    throw new Error("only https URLs and http loopback URLs are fetched");
   }
-  return get(url);
+  const { createSafeFetcher, isNodeRuntime } = await import("./safe-fetch.js");
+  if (!isNodeRuntime()) return get(url);
+  loopbackDirect ??= createSafeFetcher({
+    allowLoopback: true,
+    maxBytes: MAX_DOCUMENT_BYTES,
+    timeout: FETCH_TIMEOUT_MS / 1000,
+  });
+  return loopbackDirect(url);
 };
+
+let loopbackDirect: Fetcher | undefined;
 
 async function get(url: string): Promise<HttpResponse> {
   const res = await fetch(url, {
