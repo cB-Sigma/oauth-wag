@@ -445,6 +445,12 @@ type Result struct {
 	// interpreted). Use Email and AudSub, which are gated on trust, rather
 	// than the raw claims.
 	Claims map[string]json.RawMessage
+
+	// Fixed at Check time so that changing the exported fields cannot change
+	// what Consume spends or checks.
+	owner     *Verifier
+	replayKey string
+	until     time.Time
 }
 
 // ReplayKey is the replay-store key of an ID-JAG: the WAG key over (iss,
@@ -476,14 +482,17 @@ func (v *Verifier) Consume(ctx context.Context, r *Result) error {
 	if r == nil {
 		return errors.New("idjag: Consume called with a nil result")
 	}
-	until := r.ExpiresAt.Add(v.skew)
+	if r.owner != v {
+		return errors.New("idjag: Consume called with a Result that this Verifier's Check did not return")
+	}
+	until := r.until
 	if !v.now().Before(until) {
 		return refuse(wag.ReasonExpired, "the grant has expired")
 	}
 	if !v.singleUse {
 		return nil
 	}
-	fresh, err := v.replay.Claim(ctx, ReplayKey(r), until)
+	fresh, err := v.replay.Claim(ctx, r.replayKey, until)
 	if err != nil {
 		e := refuse(wag.ReasonReplayUnavailable, "replay protection is unavailable; retry later")
 		e.Err = err
@@ -791,6 +800,7 @@ func (v *Verifier) checkClaims(reg *Registration, c map[string]json.RawMessage, 
 	if reg.MultiTenant {
 		res.User.Tenant = reg.Tenant
 	}
+	res.owner, res.replayKey, res.until = v, ReplayKey(res), res.ExpiresAt.Add(v.skew)
 	if reg.TrustEmail {
 		res.Email, _ = wag.JSONString(c["email"])
 		res.EmailVerified = string(c["email_verified"]) == "true"
