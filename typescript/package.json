@@ -1,0 +1,31 @@
+{
+  "name": "oauth-wag",
+  "version": "0.1.0",
+  "description": "Verify and sign Workload Authorization Grants (WAG): the OAuth jwt-bearer profile that gives each AI agent its own short-lived identity. Zero dependencies, WebCrypto: Node, Deno, Bun, edge.",
+  "keywords": ["oauth", "oauth2", "workload-authorization-grant", "wag", "jwt", "rfc7523", "jwt-bearer", "ai-agents", "agent-identity", "mcp", "workload-identity", "webcrypto"],
+  "license": "Apache-2.0",
+  "author": "Abhinav Gautam",
+  "homepage": "https://cb-sigma.github.io/oauth-wag/",
+  "repository": { "type": "git", "url": "git+https://github.com/cB-Sigma/oauth-wag.git", "directory": "typescript" },
+  "bugs": { "url": "https://github.com/cB-Sigma/oauth-wag/issues" },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.3"
+  }
+}
