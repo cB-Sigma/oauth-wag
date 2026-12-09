@@ -134,6 +134,24 @@ func TestConsumeRechecksTimeWithoutReplay(t *testing.T) {
 	}
 }
 
+func TestConsumeIgnoresChangesToResult(t *testing.T) {
+	f := newFixture(t, idjag.Registration{ID: "corp", Issuer: idp, Policy: &idjag.Policy{}})
+	r, err := f.v.Check(context.Background(), f.sign(t), idjag.Request{ClientID: ptr(client)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.v.Consume(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	r.User.Subject, r.JTI, r.ExpiresAt = "someone-else", "other-jti", r.ExpiresAt.Add(time.Hour)
+	if err := f.v.Consume(context.Background(), r); wag.AsError(err).Reason != wag.ReasonReplay {
+		t.Fatalf("%v; want replay: Consume must use the key fixed at Check", err)
+	}
+	if err := f.v.Consume(context.Background(), &idjag.Result{JTI: "x", ExpiresAt: f.now().Add(time.Minute)}); err == nil {
+		t.Fatal("a Result not returned by Check was consumed")
+	}
+}
+
 func mustJWKS(t *testing.T, k jose.JSONWebKey) []byte {
 	t.Helper()
 	b, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k.Public()}})

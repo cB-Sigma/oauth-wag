@@ -225,7 +225,10 @@ be issued (§4.4.4).
 
 Every language offers the WAG pattern: `check(assertion, request)` runs steps
 0–18 and returns the result **without** writing to the replay store;
-`consume(result)` performs step 19 and first re-checks the time (`now >= exp +
+`consume(result)` performs step 19 using the replay key and expiry fixed
+when `check` produced the result (changing a result's fields cannot change
+what is spent; a result another verifier produced is refused as a
+programming error), and first re-checks the time (`now >= exp +
 skew` → expired), so slow work between the two cannot accept an expired grant; `verify` is `check` then `consume`. An
 acceptor that applies its own policy between the two calls `check`, decides,
 then `consume`s, so a refused request never spends the `jti`. The ID-JAG
