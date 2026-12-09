@@ -17654,6 +17654,911 @@
       ]
     },
     {
+      "id": "config-url-grammar-1",
+      "description": "Issuer refused: the scheme is a literal lower-case https://.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "HTTPS://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-2",
+      "description": "Issuer refused: an empty host.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https:///wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-3",
+      "description": "Issuer refused: a port above 65535.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com:99999",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-4",
+      "description": "Issuer refused: a non-numeric port.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com:abc",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-5",
+      "description": "Issuer refused: an unterminated IPv6 literal.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://[::1",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-6",
+      "description": "Issuer refused: a character outside RFC 3986 in the path.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com/a|b",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-7",
+      "description": "Issuer refused: whitespace in the host.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-8",
+      "description": "Issuer refused: userinfo.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://user@wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-url-grammar-9",
+      "description": "Issuer refused: a non-ASCII path (an IRI).",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com/café",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "url-grammar-accepts",
+      "description": "Port, path, percent-encoding and @ in the path are allowed.",
+      "tags": [
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com:8443/t/%7Euser@x",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbTo4NDQzL3QvJTdFdXNlckB4Iiwic3ViIjoiYWdlbnQvN2YzZDlhczMiLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiaWF0IjoxNzg1MjcxNjkwLCJleHAiOjE3ODUyNzE4MTAsImp0aSI6IjdkMGY1YTJiLTkzYzgtNGYwZS05YzMzLTFiNmEwZTZkNWYxMCIsIm5pY2tuYW1lIjoiRGF0YWJhc2UgTWlncmF0aW9uIGhlbHBlciJ9.9bmKXfvPRRq9HhDoupXN0q3kobwsYvcZilHxB9eS8p86weu8i-7hSlHqd269X6o5nJxBUSY3QtRYV5Qo-8Qbwg"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com:8443/t/%7Euser@x",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
+      "id": "config-verifier-issuer-uppercase-localhost",
+      "description": "Loopback http is a literal lower-case form.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "http://LOCALHOST:8080",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-verifier-require-resource-type",
+      "description": "require_resource must be a boolean.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": "true",
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "verifier_invalid"
+    },
+    {
+      "id": "config-policy-null",
+      "description": "policy null is a missing policy.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": null
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_missing"
+    },
+    {
+      "id": "policy-claim-named-proto",
+      "description": "A policy claim named __proto__ is enforced like any other.",
+      "tags": [
+        "policy"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read",
+            "claims": {
+              "__proto__": [
+                "x"
+              ]
+            }
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.FCsAztOLMrdpJBrOqo1wecDpaC6kY1lvQ6fgqG_VM70XHPi2gSzRYiSoBo6GdVDQQLdZrJqRPcYYDRNPgEfKGw"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "agent_not_allowed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rsa-signature-wrong-length",
+      "description": "RSA signatures are exactly the modulus length (a leading zero byte may not be dropped).",
+      "tags": [
+        "sig"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "algorithms": [
+            "RS256"
+          ]
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.CQaoR5446SZ2Q_C6htUNg7AUynYcvVTnYFeaLzM3ZzBVeuzNdhDv2kfvfp7TCmlkzGhaRdabwnPj6cpQhqC7Dx53BNjQup1T4fCUDsRV7qsl1-GvfYb1JNabjb1tKjRLaef2hLL301CbaA2vt1zC5cmK9U_g_mL34mXXM0ImHR2DsPztmSaZIfKn_67KyRqoYSzFkuocJlbugKGEgZdZiLCR08HMG3m5aSeTsKcmrkZZwTvtMrsA3qwJQerPuP9TRs_clarIQL2SyKdpC_zO7YzYp-Y5KwxBqANg6NLRewkO_lH8MEIfGHaJt0NiMNqeF4sQLqsJn9u8qwfkTCSIsQA"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "signature_invalid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rsa-key-leading-zero-modulus",
+      "description": "An RSA JWK whose n has a leading zero byte still verifies.",
+      "tags": [
+        "keys",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "ANiFTRttwOxLVcrJvDYRkdFji-EmHnryBQggXpI86S1E-wequ0S-7AmpA1QND7HOljfnsGeB4b2hkOQUDwqDpfM0gVbbdflbW8pRBTvGR0FLCFekc81wCtYhC2LZJ1jxHuBC8s-dVgExf8rtzWxd3qWD6Qj32ledn-p5e2he4fdV_mdYwG6IYGQFrvyt9l1xZl_hVg04Udfu97npNxxVlSw_2ugPFMWdixLq2Ya-UoNsw0XI2kY75AbCeVFOlbzhsx3Pw0VAmP3f2C3OCnr0KyIFSF-p6O39aPlIgy4LEurNwUW4Vejcu1JfeJEwFZ-lFdosqn3se2ame7rid8-9_NM",
+                "e": "AQAB"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "algorithms": [
+            "RS256"
+          ]
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.CQaoR5446SZ2Q_C6htUNg7AUynYcvVTnYFeaLzM3ZzBVeuzNdhDv2kfvfp7TCmlkzGhaRdabwnPj6cpQhqC7Dx53BNjQup1T4fCUDsRV7qsl1-GvfYb1JNabjb1tKjRLaef2hLL301CbaA2vt1zC5cmK9U_g_mL34mXXM0ImHR2DsPztmSaZIfKn_67KyRqoYSzFkuocJlbugKGEgZdZiLCR08HMG3m5aSeTsKcmrkZZwTvtMrsA3qwJQerPuP9TRs_clarIQL2SyKdpC_zO7YzYp-Y5KwxBqANg6NLRewkO_lH8MEIfGHaJt0NiMNqeF4sQLqsJn9u8qwfkTCSIsQ"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
       "id": "config-aud-tenants-empty",
       "description": "An empty aud_tenants list is a mistake, not 'not configured'.",
       "tags": [

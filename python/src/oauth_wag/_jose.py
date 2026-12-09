@@ -282,6 +282,8 @@ def verify_signature(key: PublicKey, alg: str, signing_input: bytes, signature: 
             if len(signature) != 64:
                 return False
             key.key.verify(signature, signing_input)
+        elif alg in ("RS256", "PS256") and len(signature) != (key.key.key_size + 7) // 8:
+            return False  # exactly the modulus length (RFC 8017 8.1.2 / 8.2.2)
         elif alg == "RS256":
             key.key.verify(signature, signing_input, padding.PKCS1v15(), hashes.SHA256())
         elif alg == "PS256":
