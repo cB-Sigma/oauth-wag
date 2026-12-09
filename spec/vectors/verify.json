@@ -15660,6 +15660,125 @@
       ]
     },
     {
+      "id": "key-with-x5t-s256",
+      "description": "A key carrying the registered x5t#S256 member (no x5c) is usable.",
+      "tags": [
+        "keys",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M",
+                "x5t#S256": "PmQbeGPJcq1KlIq_IVxrs3EkDXtCVsPBkcQWgWSJvqg"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.FCsAztOLMrdpJBrOqo1wecDpaC6kY1lvQ6fgqG_VM70XHPi2gSzRYiSoBo6GdVDQQLdZrJqRPcYYDRNPgEfKGw"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
+      "id": "jwks-duplicate-member-last-wins",
+      "description": "Fetched JWK Sets are plain JSON: a duplicate member name (use: enc, then sig) takes the last value.",
+      "tags": [
+        "keys"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "jwks_uri": "https://wip.example.com/jwks.json"
+        }
+      ],
+      "http": {
+        "https://wip.example.com/jwks.json": [
+          {
+            "status": 200,
+            "body": "{\"keys\": [{\"kty\": \"EC\", \"crv\": \"P-256\", \"kid\": \"dup-use\", \"alg\": \"ES256\", \"use\": \"sig\", \"x\": \"wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY\", \"y\": \"qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0\", \"use\": \"enc\", \"use\": \"sig\"}, {\"kty\": \"EC\", \"crv\": \"P-256\", \"kid\": \"wip-es256-1\", \"alg\": \"ES256\", \"use\": \"sig\", \"x\": \"BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c\", \"y\": \"UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M\"}]}"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJkdXAtdXNlIn0.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.Qkrn2B5nvGzeOP8QyF0CKS14CXzGuLDh9uw-OIioLHWRjj2eXeOnhwGb2BNAGJLSMsVj2RRUHAAVbUb5FiO9Nw"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/7f3d9as3"
+            },
+            "scope": "tickets:read"
+          }
+        }
+      ]
+    },
+    {
       "id": "kid-names-p384-key-for-es256",
       "description": "ES256 header whose kid names a P-384 key.",
       "tags": [

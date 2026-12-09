@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -965,6 +966,17 @@ def build_revision_cases() -> None:
              registrations=[reg(jwks=mixed, algorithms=["ES256", "RS256"])], tags=("keys",))
     case("long-sub-and-jti", "sub and jti have no length limit of their own (only the 16384-byte token limit).",
          step(tok(claims(sub="agent/" + "s" * 2000, jti="j" * 300)), ok("agent/" + "s" * 2000)), tags=("claims", "accept"))
+    x5t = dict(public_jwk(K1))
+    x5t["x5t#S256"] = b64u(hashlib.sha256(b"oauth-wag x5t#S256 fixture").digest())
+    case("key-with-x5t-s256", "A key carrying the registered x5t#S256 member (no x5c) is usable.",
+         step(good, ok()), registrations=[reg(jwks={"keys": [x5t]})], tags=("keys", "accept"))
+    k2_dup = json.dumps(dict(public_jwk(K2), kid="dup-use"))[:-1] + ', "use": "enc", "use": "sig"}'
+    dup_body = '{"keys": [' + k2_dup + ", " + json.dumps(public_jwk(K1)) + "]}"
+    case("jwks-duplicate-member-last-wins",
+         "Fetched JWK Sets are plain JSON: a duplicate member name (use: enc, then sig) takes the last value.",
+         step(compact(header(K2, kid="dup-use"), claims(), K2), ok()),
+         registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)], http={WIP_JWKS: [resp(None, raw=dup_body)]},
+         tags=("keys",))
     case("kid-names-p384-key-for-es256", "ES256 header whose kid names a P-384 key.",
          step(compact(header(K1, kid=K384["kid"]), claims(), K1), fail("key_not_found")),
          registrations=[reg(jwks=jwks(K1, K384), algorithms=["ES256", "ES384"])], tags=("keys",))

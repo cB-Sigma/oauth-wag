@@ -4,6 +4,10 @@ Each `## X.Y.Z` section is the top of that version's GitHub release notes: the r
 
 ## Unreleased
 
+Go: a key carrying the registered `x5t#S256` member was skipped (the member list spelled it `x5t#s256`, so the exact-name check treated it as a case variant); such keys are usable again. `verifySignature` also checks that the key fits the algorithm.
+
+Vectors: `key-with-x5t-s256` and `jwks-duplicate-member-last-wins` (300 cases). The Python test harness now serves raw `body` responses, which it had been ignoring.
+
 Docs: WAG is described as an individual Internet-Draft at the IETF (draft-carleton-workload-authz-grant), not as being standardised; the draft itself says it has no formal standing.
 
 ## 0.2.0

@@ -40,7 +40,10 @@ class FakeHttp:
             raise ConnectionError(f"unexpected fetch {url}")
         seq = self.routes[url]
         r = seq[min(self.calls[url], len(seq)) - 1]
-        body = json.dumps(r["json"]).encode() if "json" in r else b""
+        if "json" in r:
+            body = json.dumps(r["json"]).encode()
+        else:
+            body = r.get("body", "").encode()
         return HttpResponse(r["status"], body)
 
     async def fetch_async(self, url: str) -> HttpResponse:
