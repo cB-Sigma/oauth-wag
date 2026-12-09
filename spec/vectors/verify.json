@@ -2639,7 +2639,7 @@
       ]
     },
     {
-      "id": "embedded-jwk-ignored",
+      "id": "header-jwk-refused",
       "description": "A jwk header carrying the attacker's key is never used.",
       "tags": [],
       "verifier": {
@@ -2697,13 +2697,13 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "key_not_found"
+            "reason": "malformed"
           }
         }
       ]
     },
     {
-      "id": "jku-ignored",
+      "id": "header-jku-refused",
       "description": "A jku header pointing elsewhere is never fetched.",
       "tags": [],
       "verifier": {
@@ -2780,7 +2780,7 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "key_not_found"
+            "reason": "malformed"
           }
         }
       ],
@@ -5462,6 +5462,202 @@
               ],
               "nickname": "Database Migration helper"
             }
+          }
+        }
+      ]
+    },
+    {
+      "id": "nickname-not-string",
+      "description": "nickname, if present, must be a string.",
+      "tags": [
+        "claims"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6WyJPcHMiXX0.q0IRgfIeC2unMq_tiWU_YdrmnltBWEMfArQkRSQWH7RXe3uIrTq9NDKITz-3onfrvwXbSZab63ZvhLydPUZuwA"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "claim_invalid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nickname-null",
+      "description": "A null nickname is present and invalid.",
+      "tags": [
+        "claims"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6bnVsbH0.R-jjbu8gpzssHjnRhU2n1Q3iuEO-2u8wG3be0Gsfq9gApCnuBWrmGZH1cu9Sr44DxvKfgpecHfrgaoYxNEmgIg"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "claim_invalid"
+          }
+        }
+      ]
+    },
+    {
+      "id": "header-b64-refused",
+      "description": "The b64 header (RFC 7797 unencoded payload) is refused.",
+      "tags": [],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSIsImI2NCI6ZmFsc2V9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.gEKJC9IMo9h3oAa1GLM0_jvxIYCAi67tRKondDywufostp9OMPaEKEq54mUeIc-RJ5bPPr-jAJex_1Vj3GC_Kg"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "malformed"
           }
         }
       ]
@@ -9549,6 +9745,136 @@
           "now": 1785271700,
           "request": {
             "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkZW50aXR5LmFudGhyb3BpYy5jb20vYWdlbnRzIiwic3ViIjoid2ltc2U6Ly9pZGVudGl0eS5hbnRocm9waWMuY29tL29yZy9vcmdfb3RoZXIvYWdlbnQvY2FndF8wMU16NGtWblhyOFRxV2IycExzSjdoWWUiLCJhdWQiOlsiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSJdLCJpYXQiOjE3ODUyNzE2OTUsIm5iZiI6MTc4NTI3MTY4MCwiZXhwIjoxNzg1MjcyMjk1LCJqdGkiOiJNWDRLVDJSN1dCSDVRWjNOREo2UFZBMjVGQyIsInRlbmFudCI6Im9yZ18wMUh4N3JRa1B6VDlzTjNtVmJKdzJlWWQiLCJhZ2VudF9pZCI6ImNhZ3RfMDFNejRrVm5YcjhUcVdiMnBMc0o3aFllIiwicHJvZmlsZV9pZCI6ImNhcHBfMDFRdzl0SG5LajVSejNtWGI3UHZMMmNZIiwicGxhdGZvcm0iOiJzbGFjayIsInNsYWNrX3dvcmtzcGFjZV9pZCI6IlQwMUhYN1JRS1BaVCIsInNsYWNrX2NoYW5uZWxfaWQiOiJDMDFNWjRLVk5YUlQifQ.pwCOKgcmSTNr3rsM6FMsCumjVjNP9LzxSdlnIlHE-Q6OlH-0-ZjDyVmgF2JAM7J0NGVw5Qklz3wEJ6lkl_C-Kg"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "agent_not_allowed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "claude-tag-sub-extra-path",
+      "description": "Claude Tag profile: the agent id is one segment of [A-Za-z0-9_-].",
+      "tags": [
+        "claude_tag"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "claude-tag",
+          "profile": "claude_tag",
+          "tenant": {
+            "claim": "tenant",
+            "value": "org_01Hx7rQkPzT9sN3mVbJw2eYd"
+          },
+          "policy": {
+            "scopes": [
+              "tickets:read"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {
+        "https://identity.anthropic.com/agents/jwks.json": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "EC",
+                  "crv": "P-256",
+                  "kid": "wip-es256-1",
+                  "alg": "ES256",
+                  "use": "sig",
+                  "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                  "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkZW50aXR5LmFudGhyb3BpYy5jb20vYWdlbnRzIiwic3ViIjoid2ltc2U6Ly9pZGVudGl0eS5hbnRocm9waWMuY29tL29yZy9vcmdfMDFIeDdyUWtQelQ5c04zbVZiSncyZVlkL2FnZW50L2NhZ3RfMDFNejRrVm5YcjhUcVdiMnBMc0o3aFllL3giLCJhdWQiOlsiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSJdLCJpYXQiOjE3ODUyNzE2OTUsIm5iZiI6MTc4NTI3MTY4MCwiZXhwIjoxNzg1MjcyMjk1LCJqdGkiOiJNWDRLVDJSN1dCSDVRWjNOREo2UFZBMjVGQyIsInRlbmFudCI6Im9yZ18wMUh4N3JRa1B6VDlzTjNtVmJKdzJlWWQiLCJhZ2VudF9pZCI6ImNhZ3RfMDFNejRrVm5YcjhUcVdiMnBMc0o3aFllIiwicHJvZmlsZV9pZCI6ImNhcHBfMDFRdzl0SG5LajVSejNtWGI3UHZMMmNZIiwicGxhdGZvcm0iOiJzbGFjayIsInNsYWNrX3dvcmtzcGFjZV9pZCI6IlQwMUhYN1JRS1BaVCIsInNsYWNrX2NoYW5uZWxfaWQiOiJDMDFNWjRLVk5YUlQifQ.h7ZpcIJGi3img17oFUUNK53eycY63BijF0dig4QhfAobuCuc6vwMgtjjLwVaadqDBQVt8L4ECV6s3h9gC_a5bA"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "agent_not_allowed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "claude-tag-sub-empty-id",
+      "description": "Claude Tag profile: the agent id is not empty.",
+      "tags": [
+        "claude_tag"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "claude-tag",
+          "profile": "claude_tag",
+          "tenant": {
+            "claim": "tenant",
+            "value": "org_01Hx7rQkPzT9sN3mVbJw2eYd"
+          },
+          "policy": {
+            "scopes": [
+              "tickets:read"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {
+        "https://identity.anthropic.com/agents/jwks.json": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "EC",
+                  "crv": "P-256",
+                  "kid": "wip-es256-1",
+                  "alg": "ES256",
+                  "use": "sig",
+                  "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                  "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkZW50aXR5LmFudGhyb3BpYy5jb20vYWdlbnRzIiwic3ViIjoid2ltc2U6Ly9pZGVudGl0eS5hbnRocm9waWMuY29tL29yZy9vcmdfMDFIeDdyUWtQelQ5c04zbVZiSncyZVlkL2FnZW50LyIsImF1ZCI6WyJodHRwczovL2FzLmV4YW1wbGUuY29tIl0sImlhdCI6MTc4NTI3MTY5NSwibmJmIjoxNzg1MjcxNjgwLCJleHAiOjE3ODUyNzIyOTUsImp0aSI6Ik1YNEtUMlI3V0JINVFaM05ESjZQVkEyNUZDIiwidGVuYW50Ijoib3JnXzAxSHg3clFrUHpUOXNOM21WYkp3MmVZZCIsImFnZW50X2lkIjoiY2FndF8wMU16NGtWblhyOFRxV2IycExzSjdoWWUiLCJwcm9maWxlX2lkIjoiY2FwcF8wMVF3OXRIbktqNVJ6M21YYjdQdkwyY1kiLCJwbGF0Zm9ybSI6InNsYWNrIiwic2xhY2tfd29ya3NwYWNlX2lkIjoiVDAxSFg3UlFLUFpUIiwic2xhY2tfY2hhbm5lbF9pZCI6IkMwMU1aNEtWTlhSVCJ9.1g36Y7s20q-uikCTQpxtkUZaSGEvQ8Pl5cbhysSMFORmf_VoKHEn6VWNC-73sN7b299U9RfQlvIMjCyBsog4sg"
           },
           "expect": {
             "ok": false,
@@ -15619,7 +15945,7 @@
       ]
     },
     {
-      "id": "x5u-x5c-ignored",
+      "id": "header-x5u-x5c-refused",
       "description": "x5u/x5c headers are never used.",
       "tags": [
         "keys"
@@ -15695,17 +16021,17 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "key_not_found"
+            "reason": "malformed"
           }
         }
       ],
       "expect_fetches": {
-        "https://wip.example.com/jwks.json": 1,
+        "https://wip.example.com/jwks.json": 0,
         "https://evil.example/cert": 0
       }
     },
     {
-      "id": "jku-ignored-url-registration",
+      "id": "header-jku-refused-url-registration",
       "description": "jku is never fetched, also for URL-based registrations.",
       "tags": [
         "keys"
@@ -15781,17 +16107,17 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "key_not_found"
+            "reason": "malformed"
           }
         }
       ],
       "expect_fetches": {
-        "https://wip.example.com/jwks.json": 1,
+        "https://wip.example.com/jwks.json": 0,
         "https://evil.example/jwks.json": 0
       }
     },
     {
-      "id": "embedded-jwk-reusing-kid",
+      "id": "header-jwk-reusing-kid-refused",
       "description": "An embedded jwk reusing a registered kid: the registered key is used.",
       "tags": [
         "keys"
@@ -15851,13 +16177,13 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "signature_invalid"
+            "reason": "malformed"
           }
         }
       ]
     },
     {
-      "id": "embedded-jwk-no-kid",
+      "id": "header-jwk-no-kid-refused",
       "description": "An embedded jwk without kid against a one-key registration.",
       "tags": [
         "keys"
@@ -15908,7 +16234,7 @@
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "signature_invalid"
+            "reason": "malformed"
           }
         }
       ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from ._keys import AsyncFetcher, Fetcher, KeySource, default_async_fetcher, defa
 from .replay import AsyncReplayStore, MemoryReplayStore, ReplayStore, replay_key
 
 WAG_TYP = "oauth-wag+jwt"
+_AGENT_ID = re.compile(r"[A-Za-z0-9_-]+")
 MAX_CLOCK_SKEW = 60
 
 
@@ -280,6 +282,8 @@ class Verifier:
                 raise JoseError("claim_invalid", "nbf must be a number")
         if "scope" in c and not isinstance(c["scope"], str):
             raise JoseError("claim_invalid", "scope must be a string")
+        if "nickname" in c and not isinstance(c["nickname"], str):
+            raise JoseError("claim_invalid", "nickname must be a string")
 
         if "cnf" in c:  # 11
             raise JoseError("cnf_unsupported", "cnf (proof of possession) is not supported")
@@ -307,7 +311,9 @@ class Verifier:
         pol = reg.policy  # 15
         assert pol is not None
         tenant = reg.tenant.value if reg.tenant else None
-        if reg.subject_prefix_rule is not None and not sub.startswith(reg.subject_prefix_rule):
+        if reg.subject_prefix_rule is not None and not (
+            sub.startswith(reg.subject_prefix_rule) and _AGENT_ID.fullmatch(sub[len(reg.subject_prefix_rule) :])
+        ):
             raise JoseError("agent_not_allowed", "sub does not belong to the pinned organization")
         if pol.subjects is not None and sub not in pol.subjects:
             raise JoseError("agent_not_allowed", "this agent is not allowed")
