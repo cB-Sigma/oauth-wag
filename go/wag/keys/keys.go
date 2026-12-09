@@ -137,15 +137,22 @@ func (c *cache) snapshot() ([]jose.JSONWebKey, time.Time, time.Time) {
 	return c.keys, c.fetchedAt, c.triedAt
 }
 
-// keyOps returns the key_ops member if present.
+// keyOps returns the key_ops member if present. A key_ops that is not an
+// array of strings is returned as present and empty, so the key is skipped.
 func keyOps(raw json.RawMessage) ([]string, bool) {
-	var m struct {
-		KeyOps *[]string `json:"key_ops"`
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, true
 	}
-	if err := json.Unmarshal(raw, &m); err != nil || m.KeyOps == nil {
+	v, ok := m["key_ops"]
+	if !ok {
 		return nil, false
 	}
-	return *m.KeyOps, true
+	var ops []string
+	if err := json.Unmarshal(v, &ops); err != nil || ops == nil {
+		return nil, true
+	}
+	return ops, true
 }
 
 func hasKid(ks []jose.JSONWebKey, kid string) bool {

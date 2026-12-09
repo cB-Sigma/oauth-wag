@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -45,14 +46,67 @@ type Options struct {
 	Now func() time.Time
 }
 
+// decode parses one JSON object, refusing duplicate member names at any depth
+// and trailing data.
 func decode(raw json.RawMessage) (map[string]any, error) {
+	if err := noDuplicates(raw); err != nil {
+		return nil, err
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	var m map[string]any
 	if err := d.Decode(&m); err != nil {
 		return nil, err
 	}
+	if m == nil {
+		return nil, errors.New("not an object")
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after the JSON object")
+	}
 	return m, nil
+}
+
+// noDuplicates walks the token stream and fails on a repeated member name.
+func noDuplicates(raw []byte) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	var walk func() error
+	walk = func() error {
+		t, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch t {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for d.More() {
+				k, err := d.Token()
+				if err != nil {
+					return err
+				}
+				name, _ := k.(string)
+				if seen[name] {
+					return fmt.Errorf("duplicate member %q", name)
+				}
+				seen[name] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = d.Token()
+			return err
+		case json.Delim('['):
+			for d.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = d.Token()
+			return err
+		}
+		return nil
+	}
+	return walk()
 }
 
 // integer accepts JSON integers and integral numbers such as 30.0.
@@ -87,7 +141,13 @@ func strList(v any) ([]string, bool) {
 	return out, true
 }
 
-func secs(n int64) time.Duration { return time.Duration(n) * time.Second }
+// secs converts whole seconds to a Duration, saturating instead of overflowing.
+func secs(n int64) time.Duration {
+	if n > int64(math.MaxInt64/time.Second) {
+		return math.MaxInt64
+	}
+	return time.Duration(n) * time.Second
+}
 
 // New builds a Validator from a verifier object and registration objects.
 func New(verifier json.RawMessage, registrations []json.RawMessage, opt Options) (*wag.Validator, error) {

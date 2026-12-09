@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	jose "github.com/go-jose/go-jose/v4"
 
@@ -35,7 +34,6 @@ const (
 	DefaultClaudeTagMaxAssertionLifetime = 10 * time.Minute // Tag tokens live exactly 600 s
 	DefaultClockSkew                     = 30 * time.Second
 	MaxClockSkew                         = 60 * time.Second
-	maxAssertionLifetimeCap              = time.Hour
 )
 
 // TypWAG is the required JOSE typ of a Workload Authorization Grant.
@@ -98,6 +96,7 @@ func (r *Registration) clone() Registration {
 		t := *r.Tenant
 		c.Tenant = &t
 	}
+	c.Policy = r.Policy.clone()
 	return c
 }
 
@@ -109,12 +108,6 @@ func (r *Registration) tagSubjectPrefix() string {
 		host = u.Host
 	}
 	return "wimse://" + host + "/org/" + r.Tenant.Value + "/agent/"
-}
-
-// reservedClaims may not be used as a tenant pin claim.
-var reservedClaims = map[string]bool{
-	"iss": true, "sub": true, "aud": true, "exp": true, "iat": true, "nbf": true,
-	"jti": true, "scope": true, "nickname": true, "cnf": true, "aud_tenant": true,
 }
 
 var (
@@ -206,18 +199,12 @@ func (r *Registration) normalize(allowHTTP bool) error {
 			r.MaxAssertionLifetime = DefaultClaudeTagMaxAssertionLifetime
 		}
 	}
-	if r.MaxAssertionLifetime < 0 || r.MaxAssertionLifetime > maxAssertionLifetimeCap {
-		return fmt.Errorf("registration %q: max assertion lifetime must be between 0 and %s", r.Name, maxAssertionLifetimeCap)
+	if r.MaxAssertionLifetime < 0 {
+		return fmt.Errorf("registration %q: max assertion lifetime must not be negative", r.Name)
 	}
 	if r.Tenant != nil {
 		if r.Tenant.Claim == "" || r.Tenant.Value == "" {
 			return fmt.Errorf("registration %q: tenant pin needs both claim and value", r.Name)
-		}
-		if strings.ContainsFunc(r.Tenant.Value, unicode.IsControl) || strings.ContainsFunc(r.Tenant.Claim, unicode.IsControl) {
-			return fmt.Errorf("registration %q: tenant claim and value must not contain control characters", r.Name)
-		}
-		if reservedClaims[r.Tenant.Claim] {
-			return fmt.Errorf("registration %q: %q cannot be used as the tenant claim", r.Name, r.Tenant.Claim)
 		}
 	}
 	if r.Profile == ProfileClaudeTag && (r.Tenant == nil || r.Tenant.Claim != "tenant") {

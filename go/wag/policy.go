@@ -154,3 +154,21 @@ func claimAllowed(g *Grant, name string, vals []string) bool {
 	}
 	return false
 }
+
+// clone returns a deep copy (nil for nil).
+func (p *Policy) clone() *Policy {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.Subjects = cloneStrings(p.Subjects)
+	c.Scopes = cloneStrings(p.Scopes)
+	c.Resources = cloneStrings(p.Resources)
+	if p.Claims != nil {
+		c.Claims = make(map[string][]string, len(p.Claims))
+		for k, v := range p.Claims {
+			c.Claims[k] = cloneStrings(v)
+		}
+	}
+	return &c
+}

@@ -14946,6 +14946,16 @@
               {
                 "kty": "EC",
                 "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
                 "kid": "wip-es256-1",
                 "alg": "ES256",
                 "use": "sig",
@@ -15051,6 +15061,16 @@
                 "key_ops": [
                   "encrypt"
                 ]
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
               },
               {
                 "kty": "EC",
@@ -15164,6 +15184,16 @@
               {
                 "kty": "EC",
                 "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
                 "kid": "wip-es256-1",
                 "alg": "ES256",
                 "use": "sig",
@@ -15269,6 +15299,16 @@
                 "key_ops": [
                   "encrypt"
                 ]
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
               },
               {
                 "kty": "EC",
@@ -15382,6 +15422,16 @@
               {
                 "kty": "EC",
                 "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
                 "kid": "wip-es256-1",
                 "alg": "ES256",
                 "use": "sig",
@@ -15415,6 +15465,196 @@
             "ok": false,
             "error": "invalid_grant",
             "reason": "key_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "id": "key-skipped-ops-string",
+      "description": "A grant naming a key whose key_ops is a string, not an array finds no key.",
+      "tags": [
+        "keys"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "oct",
+                "kid": "oct",
+                "k": "c2VjcmV0"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "bad-point",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "RSA",
+                "kid": "rsa-1024",
+                "alg": "RS256",
+                "n": "wQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                "e": "AQAB"
+              },
+              {
+                "kty": "OKP",
+                "crv": "X25519",
+                "kid": "x",
+                "x": "WEG6lYNdv-mqiN4MDbVLyjdio76FLSX8GExRBN4jKtU"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "enc-key",
+                "alg": "ES256",
+                "use": "enc",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "no-verify",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": [
+                  "encrypt"
+                ]
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "ops-string",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+                "key_ops": "verify"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          },
+          "algorithms": [
+            "ES256",
+            "RS256"
+          ]
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJvcHMtc3RyaW5nIn0.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50LzdmM2Q5YXMzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiI3ZDBmNWEyYi05M2M4LTRmMGUtOWMzMy0xYjZhMGU2ZDVmMTAiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.MsexnGalAzBup9TrFiTmUc7-TU6pTOI5fA_VM3_Mq5Pqy5kMbxzQgGj0Pyy9Ki62Z5YttXVJ_GQr6xmzw6ensA"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "key_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "id": "long-sub-and-jti",
+      "description": "sub and jti have no length limit of their own (only the 16384-byte token limit).",
+      "tags": [
+        "claims",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": null,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "require_resource": false,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "acme",
+          "issuer": "https://wip.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-2",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+                "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+              }
+            ]
+          },
+          "policy": {
+            "subject_prefix": "agent/",
+            "scopes": [
+              "tickets:read",
+              "comments:write"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC13YWcrand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL3dpcC5leGFtcGxlLmNvbSIsInN1YiI6ImFnZW50L3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3NzIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImlhdCI6MTc4NTI3MTY5MCwiZXhwIjoxNzg1MjcxODEwLCJqdGkiOiJqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqampqamoiLCJuaWNrbmFtZSI6IkRhdGFiYXNlIE1pZ3JhdGlvbiBoZWxwZXIifQ.LpTJ6wKczoqfhREYl3ZKT7txD8v0AG4Vlmd8i5iC_hRvt7XnIinabeKEIMSUMrlrhcAQQDiLDhPL5qzMobg3iw"
+          },
+          "expect": {
+            "ok": true,
+            "agent": {
+              "issuer": "https://wip.example.com",
+              "tenant": null,
+              "subject": "agent/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+            },
+            "scope": "tickets:read"
           }
         }
       ]

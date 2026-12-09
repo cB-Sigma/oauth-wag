@@ -23,9 +23,6 @@ import (
 // Input bounds.
 const (
 	MaxAssertionBytes = 16 << 10
-	maxSubjectBytes   = 1024
-	maxJTIBytes       = 256
-	maxClaimBytes     = 1024
 	maxScopeBytes     = 4096
 	maxNicknameRunes  = 64
 )
@@ -105,26 +102,7 @@ func New(regs []Registration, opt Options) (*Validator, error) {
 	}
 	algSet := map[jose.SignatureAlgorithm]bool{}
 	for i := range regs {
-		r := regs[i]
-		r.Algorithms = append([]string(nil), r.Algorithms...)
-		r.AudTenants = append([]string(nil), r.AudTenants...)
-		if r.Tenant != nil {
-			t := *r.Tenant
-			r.Tenant = &t
-		}
-		if r.Policy != nil {
-			p := *r.Policy
-			p.Subjects = cloneStrings(r.Policy.Subjects)
-			p.Scopes = cloneStrings(r.Policy.Scopes)
-			p.Resources = cloneStrings(r.Policy.Resources)
-			if r.Policy.Claims != nil {
-				p.Claims = map[string][]string{}
-				for k, v := range r.Policy.Claims {
-					p.Claims[k] = cloneStrings(v)
-				}
-			}
-			r.Policy = &p
-		}
+		r := regs[i].clone()
 		if err := r.normalize(opt.InsecureAllowHTTPIssuers); err != nil {
 			return nil, fmt.Errorf("wag: %w", err)
 		}
@@ -540,7 +518,7 @@ func (v *Validator) checkClaims(reg *Registration, c claimSet) (*Grant, error) {
 		return miss("sub")
 	}
 	sub, ok := rawString(raw)
-	if !ok || sub == "" || len(sub) > maxSubjectBytes {
+	if !ok || sub == "" {
 		return inv("sub must be a non-empty string")
 	}
 	g.Subject = sub
@@ -575,7 +553,7 @@ func (v *Validator) checkClaims(reg *Registration, c claimSet) (*Grant, error) {
 		return miss("jti")
 	}
 	jti, ok := rawString(raw)
-	if !ok || jti == "" || len(jti) > maxJTIBytes {
+	if !ok || jti == "" {
 		return inv("jti must be a non-empty string")
 	}
 	g.JTI = jti

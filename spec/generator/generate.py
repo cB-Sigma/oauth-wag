@@ -950,16 +950,20 @@ def build_revision_cases() -> None:
     x25519 = {"kty": "OKP", "crv": "X25519", "kid": "x", "x": public_jwk(ED)["x"]}
     enc = dict(public_jwk(K2), kid="enc-key", use="enc")
     noverify = dict(public_jwk(K2), kid="no-verify", key_ops=["encrypt"])
-    mixed = {"keys": [oct_key, off_curve, rsa_small, x25519, enc, noverify, public_jwk(K1)]}
+    ops_string = dict(public_jwk(K2), kid="ops-string", key_ops="verify")
+    mixed = {"keys": [oct_key, off_curve, rsa_small, x25519, enc, noverify, ops_string, public_jwk(K1)]}
     case("jwks-partially-unusable", "Unusable keys in a set are skipped; the usable one verifies.",
          step(good, ok()), registrations=[reg(jwks=mixed)], tags=("keys", "accept"))
     for kid, desc in (("bad-point", "an EC point not on the curve"), ("rsa-1024", "an RSA key under 2048 bits"),
-                      ("enc-key", "a key with use enc"), ("no-verify", "a key whose key_ops exclude verify")):
+                      ("enc-key", "a key with use enc"), ("no-verify", "a key whose key_ops exclude verify"),
+                      ("ops-string", "a key whose key_ops is a string, not an array")):
         signer = RS if kid == "rsa-1024" else K2
         hdr_k = header(signer, kid=kid)
         case(f"key-skipped-{kid}", f"A grant naming {desc} finds no key.",
              step(compact(hdr_k, claims(), signer), fail("key_not_found")),
              registrations=[reg(jwks=mixed, algorithms=["ES256", "RS256"])], tags=("keys",))
+    case("long-sub-and-jti", "sub and jti have no length limit of their own (only the 16384-byte token limit).",
+         step(tok(claims(sub="agent/" + "s" * 2000, jti="j" * 300)), ok("agent/" + "s" * 2000)), tags=("claims", "accept"))
     case("kid-names-p384-key-for-es256", "ES256 header whose kid names a P-384 key.",
          step(compact(header(K1, kid=K384["kid"]), claims(), K1), fail("key_not_found")),
          registrations=[reg(jwks=jwks(K1, K384), algorithms=["ES256", "ES384"])], tags=("keys",))

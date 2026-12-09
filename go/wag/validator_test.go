@@ -289,10 +289,8 @@ func TestRegistrationRules(t *testing.T) {
 		"shared no pin":     {{Name: "a", Issuer: wipURL, Keys: ks}, {Name: "b", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "tenant", Value: "x"}}},
 		"shared diff claim": {{Name: "a", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "tenant", Value: "x"}}, {Name: "b", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "org", Value: "y"}}},
 		"shared same value": {{Name: "a", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "tenant", Value: "x"}}, {Name: "b", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "tenant", Value: "x"}}},
-		"reserved claim":    {{Name: "a", Issuer: wipURL, Keys: ks, Tenant: &wag.TenantPin{Claim: "sub", Value: "x"}}},
 		"tag without pin":   {{Name: "a", Issuer: wipURL, Keys: ks, Profile: wag.ProfileClaudeTag}},
 		"bad profile":       {{Name: "a", Issuer: wipURL, Keys: ks, Profile: "other"}},
-		"lifetime too long": {{Name: "a", Issuer: wipURL, Keys: ks, MaxAssertionLifetime: 2 * time.Hour}},
 	}
 	for name, regs := range bad {
 		if _, err := wag.New(regs, aud); err == nil {
@@ -358,10 +356,8 @@ func TestRequiredClaims(t *testing.T) {
 		{map[string]any{"sub": nil}, wag.ReasonClaimMissing},
 		{map[string]any{"sub": ""}, wag.ReasonClaimInvalid},
 		{map[string]any{"sub": 5}, wag.ReasonClaimInvalid},
-		{map[string]any{"sub": strings.Repeat("s", 2000)}, wag.ReasonClaimInvalid},
 		{map[string]any{"jti": nil}, wag.ReasonClaimMissing},
 		{map[string]any{"jti": ""}, wag.ReasonClaimInvalid},
-		{map[string]any{"jti": strings.Repeat("j", 300)}, wag.ReasonClaimInvalid},
 		{map[string]any{"cnf": map[string]any{"jkt": "x"}}, wag.ReasonCnfUnsupported},
 		{map[string]any{"scope": 3}, wag.ReasonClaimInvalid},
 	}

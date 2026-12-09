@@ -191,3 +191,30 @@ func TestDiscoveryFallbackAndBadJWKSURI(t *testing.T) {
 		t.Fatal("http jwks_uri accepted")
 	}
 }
+
+func TestKeyOpsMustAllowVerify(t *testing.T) {
+	var set struct {
+		Keys []map[string]any `json:"keys"`
+	}
+	if err := json.Unmarshal(jwks(t, "a", "b"), &set); err != nil {
+		t.Fatal(err)
+	}
+	good := set.Keys[1]
+	for _, ops := range []any{"verify", "sign", []any{"sign", 1}, map[string]any{}, []any{}, []any{"sign"}, nil} {
+		bad := map[string]any{}
+		for k, v := range set.Keys[0] {
+			bad[k] = v
+		}
+		bad["key_ops"] = ops
+		b, _ := json.Marshal(map[string]any{"keys": []any{bad, good}})
+		ks, err := ParseJWKS(b)
+		if err != nil || len(ks) != 1 || ks[0].KeyID != "b" {
+			t.Errorf("key_ops %v: got %d keys, %v", ops, len(ks), err)
+		}
+	}
+	good["key_ops"] = []any{"verify"}
+	b, _ := json.Marshal(map[string]any{"keys": []any{good}})
+	if ks, err := ParseJWKS(b); err != nil || len(ks) != 1 {
+		t.Errorf("key_ops [verify]: got %d keys, %v", len(ks), err)
+	}
+}
