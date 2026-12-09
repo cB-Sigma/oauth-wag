@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cB-Sigma/oauth-wag/spec/schema/vectors.schema.json",
+  "title": "oauth-wag test vectors",
+  "description": "Format of spec/vectors/verify.json, sign.json and metadata.json. See spec/README.md.",
+  "type": "object",
+  "required": ["format", "spec", "cases"],
+  "properties": {
+    "format": {"const": "oauth-wag-vectors/1"},
+    "spec": {"type": "string"},
+    "generated_by": {"type": "string"},
+    "keys": {"type": "string"},
+    "reasons": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["error", "actor"],
+        "properties": {
+          "error": {"$ref": "#/$defs/oauthError"},
+          "actor": {"enum": ["platform", "administrator", "server"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "config_errors": {"type": "array", "items": {"type": "string"}},
+    "cases": {
+      "type": "array",
+      "items": {"anyOf": [
+        {"$ref": "#/$defs/verifyCase"},
+        {"$ref": "#/$defs/configCase"},
+        {"$ref": "#/$defs/signCase"},
+        {"$ref": "#/$defs/metadataCase"}
+      ]}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "oauthError": {"enum": ["invalid_grant", "invalid_scope", "invalid_target", "temporarily_unavailable"]},
+    "reason": {"enum": [
+      "malformed", "typ_invalid", "alg_not_allowed", "crit_unsupported", "claim_missing", "claim_invalid",
+      "issuer_unknown", "tenant_unknown", "issuer_ambiguous", "keys_unavailable", "key_not_found",
+      "signature_invalid", "cnf_unsupported", "aud_mismatch", "expired", "not_yet_valid", "lifetime_exceeded",
+      "aud_tenant_invalid", "agent_not_allowed", "resource_missing", "resource_not_allowed",
+      "scope_not_allowed", "replay", "replay_unavailable"
+    ]},
+    "httpsUrl": {"type": "string", "pattern": "^https://"},
+    "verifier": {
+      "type": "object",
+      "required": ["issuer", "clock_skew", "max_lifetime", "require_resource"],
+      "properties": {
+        "issuer": {"$ref": "#/$defs/httpsUrl"},
+        "token_endpoint": {"oneOf": [{"$ref": "#/$defs/httpsUrl"}, {"type": "null"}]},
+        "clock_skew": {"type": "integer", "minimum": 0, "maximum": 60},
+        "max_lifetime": {"type": "integer", "minimum": 1},
+        "require_resource": {"type": "boolean"},
+        "key_cache_ttl": {"type": "integer", "minimum": 0},
+        "key_refetch_interval": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "subjects": {"type": "array", "items": {"type": "string"}},
+        "subject_prefix": {"type": "string"},
+        "claims": {"type": "object", "additionalProperties": {"type": "array"}},
+        "scopes": {"type": "array", "items": {"type": "string"}},
+        "default_scope": {"type": "string"},
+        "resources": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "registration": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "profile": {"enum": ["claude_tag"]},
+        "issuer": {"type": "string"},
+        "jwks": {"type": "object", "required": ["keys"]},
+        "jwks_uri": {"type": "string"},
+        "discovery": {"enum": ["openid", "oauth"]},
+        "tenant": {
+          "type": "object",
+          "required": ["claim", "value"],
+          "properties": {"claim": {"type": "string"}, "value": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "aud_tenants": {"type": "array", "items": {"type": "string"}},
+        "algorithms": {"type": "array", "items": {"type": "string"}},
+        "max_lifetime": {"type": "integer", "minimum": 1},
+        "policy": {"$ref": "#/$defs/policy"}
+      },
+      "additionalProperties": false
+    },
+    "httpResponse": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {"status": {"type": "integer"}, "json": {}},
+      "additionalProperties": false
+    },
+    "expectOk": {
+      "type": "object",
+      "required": ["ok", "agent", "scope"],
+      "properties": {
+        "ok": {"const": true},
+        "agent": {
+          "type": "object",
+          "required": ["issuer", "tenant", "subject"],
+          "properties": {
+            "issuer": {"type": "string"},
+            "tenant": {"type": ["string", "null"]},
+            "subject": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "scope": {"type": "string"},
+        "claims": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "expectFail": {
+      "type": "object",
+      "required": ["ok", "error", "reason"],
+      "properties": {
+        "ok": {"const": false},
+        "error": {"$ref": "#/$defs/oauthError"},
+        "reason": {"$ref": "#/$defs/reason"}
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "required": ["now", "request", "expect"],
+      "properties": {
+        "now": {"type": "integer"},
+        "request": {
+          "type": "object",
+          "required": ["assertion"],
+          "properties": {
+            "assertion": {"type": "string"},
+            "resource": {"type": "string"},
+            "scope": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "expect": {"oneOf": [{"$ref": "#/$defs/expectOk"}, {"$ref": "#/$defs/expectFail"}]}
+      },
+      "additionalProperties": false
+    },
+    "verifyCase": {
+      "type": "object",
+      "required": ["id", "description", "tags", "verifier", "registrations", "http", "steps"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "verifier": {"$ref": "#/$defs/verifier"},
+        "registrations": {"type": "array", "items": {"$ref": "#/$defs/registration"}},
+        "http": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/httpResponse"}, "minItems": 1}},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}, "minItems": 1},
+        "expect_fetches": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "replay_store": {"enum": ["failing"]}
+      },
+      "additionalProperties": false
+    },
+    "configCase": {
+      "type": "object",
+      "required": ["id", "description", "tags", "verifier", "registrations", "http", "expect_config_error"],
+      "properties": {
+        "id": {"type": "string"},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "verifier": {"$ref": "#/$defs/verifier"},
+        "registrations": {"type": "array", "items": {"$ref": "#/$defs/registration"}},
+        "http": {"type": "object"},
+        "expect_config_error": {"enum": [
+          "policy_missing", "policy_issuer_only", "issuer_invalid", "issuer_ambiguous", "keys_missing",
+          "alg_forbidden", "tenant_required"
+        ]}
+      },
+      "additionalProperties": false
+    },
+    "signCase": {
+      "type": "object",
+      "required": ["id", "description", "input", "expect"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^sign-"},
+        "description": {"type": "string"},
+        "input": {
+          "type": "object",
+          "required": ["key", "issuer", "subject", "audience", "now"],
+          "properties": {
+            "key": {"type": "string"},
+            "issuer": {"type": "string"},
+            "subject": {"type": "string"},
+            "audience": {"type": ["string", "array"]},
+            "now": {"type": "integer"},
+            "jti": {"type": "string"},
+            "ttl": {"type": "integer"},
+            "scope": {"type": "string"},
+            "nickname": {"type": "string"},
+            "claims": {"type": "object"}
+          },
+          "additionalProperties": false
+        },
+        "expect": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "metadataCase": {
+      "type": "object",
+      "required": ["id", "kind", "description", "input", "expect"],
+      "properties": {
+        "id": {"type": "string"},
+        "kind": {"enum": ["authorization_server", "protected_resource"]},
+        "description": {"type": "string"},
+        "input": {"type": "object"},
+        "expect": {"type": "object"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

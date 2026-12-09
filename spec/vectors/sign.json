@@ -1,0 +1,349 @@
+{
+  "format": "oauth-wag-vectors/1",
+  "spec": "draft-carleton-workload-authz-grant-02",
+  "generated_by": "spec/generator/generate.py (do not edit by hand)",
+  "keys": "spec/keys/test-keys.json",
+  "cases": [
+    {
+      "id": "sign-minimal",
+      "description": "Defaults: 60 s lifetime, typ oauth-wag+jwt, alg and kid from the key.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES256",
+          "kid": "wip-es256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1"
+        }
+      }
+    },
+    {
+      "id": "sign-full",
+      "description": "Lifetime, scope, nickname, tenant and extra claims.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "ttl": 300,
+        "scope": "tickets:read comments:write",
+        "nickname": "Database Migration helper",
+        "claims": {
+          "tenant": "ten_A",
+          "roles": [
+            "databases-team"
+          ]
+        }
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES256",
+          "kid": "wip-es256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785272000,
+          "jti": "fixed-jti-1",
+          "scope": "tickets:read comments:write",
+          "nickname": "Database Migration helper",
+          "tenant": "ten_A",
+          "roles": [
+            "databases-team"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sign-audience-array",
+      "description": "A one-element audience array is preserved.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": [
+          "https://as.example.com"
+        ],
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES256",
+          "kid": "wip-es256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": [
+            "https://as.example.com"
+          ],
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1"
+        }
+      }
+    },
+    {
+      "id": "sign-es384",
+      "description": "ES384 key.",
+      "input": {
+        "key": "wip-es384-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES384",
+          "kid": "wip-es384-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1"
+        }
+      }
+    },
+    {
+      "id": "sign-eddsa",
+      "description": "EdDSA key.",
+      "input": {
+        "key": "wip-eddsa-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "EdDSA",
+          "kid": "wip-eddsa-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1"
+        }
+      }
+    },
+    {
+      "id": "sign-rs256",
+      "description": "RS256 key.",
+      "input": {
+        "key": "wip-rs256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "RS256",
+          "kid": "wip-rs256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1"
+        }
+      }
+    },
+    {
+      "id": "sign-generated-jti",
+      "description": "Without an explicit jti a random one of at least 128 bits is generated.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES256",
+          "kid": "wip-es256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760
+        },
+        "jti_generated": true
+      }
+    },
+    {
+      "id": "sign-error-ttl-zero",
+      "description": "ttl must be positive.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "ttl": 0
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-ttl-too-long",
+      "description": "ttl above 3600 s is refused.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "ttl": 3601
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-reserved-claim",
+      "description": "Extra claims cannot override registered claims.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "claims": {
+          "exp": 1
+        }
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-cnf",
+      "description": "cnf is not issued.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "claims": {
+          "cnf": {
+            "jkt": "x"
+          }
+        }
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-issuer-http",
+      "description": "issuer must be https.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "http://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-audience-two",
+      "description": "audience must be one value.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": [
+          "https://as.example.com",
+          "https://b.example"
+        ],
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-empty-subject",
+      "description": "subject must be non-empty.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-nickname-too-long",
+      "description": "nickname is limited to 64 characters.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "nickname": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    }
+  ]
+}

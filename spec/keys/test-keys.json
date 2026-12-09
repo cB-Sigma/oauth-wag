@@ -1,0 +1,78 @@
+{
+  "_comment": "TEST-ONLY private keys for the oauth-wag test vectors. Never use these anywhere else.",
+  "keys": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "wip-es256-1",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+      "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M",
+      "d": "dQ9cm8IQJxjB5gM6AZqCll9TuFR8mQprYXihRJ6gD-o"
+    },
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "wip-es256-2",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+      "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0",
+      "d": "XhhnSsZU5yluX6zOOaBQyqPKqXPqOo9c_6-Dg4UWPzo"
+    },
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "attacker-es256",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "SeOqOi1klw8MZ4y-T1RR24a2hQqe_VxqEdHPiAFBGes",
+      "y": "cNLc2zzwXP9LTCsWFj5LV4FjiDv0SCaT1jSIES4rmgo",
+      "d": "Yzlm63W610DP0EeNhvYdV00hNLfQylpN9_Innhf4M0M"
+    },
+    {
+      "kty": "EC",
+      "crv": "P-384",
+      "kid": "wip-es384-1",
+      "alg": "ES384",
+      "use": "sig",
+      "x": "NIwA7Kv78JnfSU3BOMup0D6CJw68Q1jQwfZBPc4bn53B2E9jNZa5LuLpIK-FY2pS",
+      "y": "PnSazX0KzbH9uaBaifdt4TmnISdXT_ZHO9Sisna2cKBhavqZbYNyyNAH4JB5suYt",
+      "d": "K7_8iOon3tQ6LZUWVb4-qLAlIJkDLCOOcEfiE5cTPKKrgzQee9lK8pQrB4hp_NYW"
+    },
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "other-wip-es256",
+      "alg": "ES256",
+      "use": "sig",
+      "x": "y18lB1fWRFW0tbXDh5qfZJbNc7SEAZZa6z13lOm4HSE",
+      "y": "I-JrCSdRYh68dvf07tQVkX3gCGe2KAlNCY7KtyZUuTQ",
+      "d": "BG9OTAQQ4FE_v72Mp0eNL5IWFYhF9-mEqxYZbDBa_Fw"
+    },
+    {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "kid": "wip-eddsa-1",
+      "alg": "EdDSA",
+      "use": "sig",
+      "x": "WEG6lYNdv-mqiN4MDbVLyjdio76FLSX8GExRBN4jKtU",
+      "d": "9xoYhOkb9j5nbmIlWQhtSMxNgnQg_oDMHO0hN1nQ-Dc"
+    },
+    {
+      "kty": "RSA",
+      "kid": "wip-rs256-1",
+      "alg": "RS256",
+      "use": "sig",
+      "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+      "e": "AQAB",
+      "d": "YWmPqFB3pJe8MHEUkUrUTN05eIE641txcheGFMr8qVZIjkl82VAAR9RXYABEWF22bc56KgdgNX2z_zkbD0LtbX7o1dgEurwkjuBmt17cff6w8SVWyE2pQm85fS5vqm9I0eKs9UU3BXBsqzLT4fZVjifLtzIzdInBAa_IGsvdY_Xi8knsvYpy4-CYfIPCm1z9EdxWheNYTvAUkbay-gg_wMaBGJYH0f0VaVficAIDDR8SPmWlJl6efl4tHAC_SK7fQebQRTn8ABipYJ_RxBoYrMzHND65gjE9g2HV6MOQpK4YspvG-IsQG1DO_qGx_1w25JUG1YgnhtK8QwvFqJ6b-Q",
+      "p": "_ox16jlr28D2xFCO_BLy2L4Ncvk6NKQ4eMLO2GO4Hn6_DoEOhd7xHqO21-mwB7pLe4jhaEypgipbnC91S6KYj_wf0GWXJJd-8i2NVb30rMW1qOlvUIkpu76o1Bte-LCZL7v-0vrKzzLeM2YFZHw4DkACeFJptJQwC3J8Ghs0A4U",
+      "q": "2cFVv3AvRuk71g81_CXgJewi-u034FGV6BWppAJGQnYxscOXCacD4LJKEfRljK8MDHNW2BaXH8DfcwGEUADCFVQdK-zdmV5pOIHV6MoySZcI4zOZ1Z9q8ZR5hbRya_7zSoTHvtpcV5KrNkq4on2gFHQyjbHcsxZW17oCLr9dEnc",
+      "dp": "bBPTVPnAc_PAUqYpr5mUBrbbGv_62LMJTyzXikT8veXu1Qey1OBN3EaCsbYFCaLtvavmmNRD_IJjlzMHSG_m-ut_zonz3JN-UPFKWydmJZ1kfi1vF_DFCXPwVu6wKkNBJ2VY0tetGMBuW8BrdbjQTCydX90OCKAKrjGTw7ndIck",
+      "dq": "VWGyXpL9Zp-TH7btIwYy4ou5l4wmKaWz0sGTt8RQikTP7XTUpys-oP8nfezHWKdWYRdkiOwqq3-z3eNNXxU9BKHrokqJBVb4iPiXyGRn3WUEThnwisusYjcmgx-i8eeQu7pem94A8TGIQox_4u7BMuPw4pBICkyLFqFPs8bDFrc",
+      "qi": "VaXFZH_AD9kc4E4SWXNkD0ax6x-WpRKkDo1B3qPl2prtsytcZxjefgbPZf5UGQHrEeUges46QyfzfrQ-tExYFp9ysHnD_zxHgJNAP3mfL0o9fhYp8Ev77dR3kMEgWhKg3p3y-mwpjg_PqQLc9HcP4wuD0-U79dX26kK_hUfFuKY"
+    }
+  ]
+}
