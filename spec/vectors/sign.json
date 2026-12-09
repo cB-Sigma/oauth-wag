@@ -186,6 +186,35 @@
       }
     },
     {
+      "id": "sign-nickname-astral-64",
+      "description": "64 astral characters are 64 code points (not 128 UTF-16 units).",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "nickname": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expect": {
+        "header": {
+          "typ": "oauth-wag+jwt",
+          "alg": "ES256",
+          "kid": "wip-es256-1"
+        },
+        "payload": {
+          "iss": "https://wip.example.com",
+          "sub": "agent/7f3d9as3",
+          "aud": "https://as.example.com",
+          "iat": 1785271700,
+          "exp": 1785271760,
+          "jti": "fixed-jti-1",
+          "nickname": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+        }
+      }
+    },
+    {
       "id": "sign-generated-jti",
       "description": "Without an explicit jti a random one of at least 128 bits is generated.",
       "input": {
@@ -340,6 +369,37 @@
         "now": 1785271700,
         "jti": "fixed-jti-1",
         "nickname": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-nickname-astral-65",
+      "description": "nickname length counts Unicode code points.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": "fixed-jti-1",
+        "nickname": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "sign-error-empty-jti",
+      "description": "jti must be non-empty.",
+      "input": {
+        "key": "wip-es256-1",
+        "issuer": "https://wip.example.com",
+        "subject": "agent/7f3d9as3",
+        "audience": "https://as.example.com",
+        "now": 1785271700,
+        "jti": ""
       },
       "expect": {
         "error": "invalid_argument"

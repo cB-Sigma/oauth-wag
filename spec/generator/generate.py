@@ -91,6 +91,8 @@ CONFIG_ERRORS = [
     "keys_missing",
     "alg_forbidden",
     "tenant_required",
+    "policy_invalid",
+    "verifier_invalid",
 ]
 
 # --------------------------------------------------------------------------- helpers
@@ -238,7 +240,9 @@ def config_case(id: str, description: str, registrations: list[dict[str, Any]], 
     })
 
 
-def resp(body: Any, status: int = 200) -> dict[str, Any]:
+def resp(body: Any, status: int = 200, *, raw: str | None = None) -> dict[str, Any]:
+    if raw is not None:
+        return {"status": status, "body": raw}
     return {"status": status, "json": body} if status == 200 else {"status": status}
 
 
@@ -283,7 +287,9 @@ def build_verify_cases() -> None:
                                                               fail("malformed")))
     case("malformed-jwe", "Five segments (JWE) are rejected.",
          step(good + ".AAAA.BBBB", fail("malformed")))
-    case("malformed-base64", "Header is not base64url.", step("!!!." + good.split(".", 1)[1], fail("malformed")))
+    h0 = good.split(".")[0]
+    case("malformed-base64", "A character outside the base64url alphabet inside the header.",
+         step(h0[:10] + "!" + h0[11:] + "." + good.split(".", 1)[1], fail("malformed")))
     case("malformed-padding", "base64url with padding characters is rejected.",
          step(good.split(".")[0] + "==." + ".".join(good.split(".")[1:]), fail("malformed")))
     case("malformed-header-array", "Header JSON is not an object.",
@@ -346,12 +352,12 @@ def build_verify_cases() -> None:
          step(tok(crit=["exp"]), fail("crit_unsupported")))
 
     # ---- key material in the header is ignored -----------------------------
-    case("embedded-jwk-ignored", "A jwk header carrying the attacker's key is never used.",
+    case("header-jwk-refused", "A jwk header carrying the attacker's key is never used.",
          step(compact(header(ATTACKER, jwk=public_jwk(ATTACKER)), claims(), ATTACKER),
-              fail("key_not_found")))
-    case("jku-ignored", "A jku header pointing elsewhere is never fetched.",
+              fail("malformed")))
+    case("header-jku-refused", "A jku header pointing elsewhere is never fetched.",
          step(compact(header(ATTACKER, jku="https://evil.example/jwks.json"), claims(), ATTACKER),
-              fail("key_not_found")),
+              fail("malformed")),
          http={"https://evil.example/jwks.json": [resp(jwks(ATTACKER))]},
          expect_fetches={"https://evil.example/jwks.json": 0})
 
@@ -420,6 +426,12 @@ def build_verify_cases() -> None:
          step(tok(claims(roles=["databases-team"], platform="managed_agents")),
               ok(claims={"roles": ["databases-team"], "nickname": "Database Migration helper"})),
          tags=("accept",))
+    case("nickname-not-string", "nickname, if present, must be a string.",
+         step(tok(claims(nickname=["Ops"])), fail("claim_invalid")), tags=("claims",))
+    case("nickname-null", "A null nickname is present and invalid.",
+         step(tok(claims(nickname=None)), fail("claim_invalid")), tags=("claims",))
+    case("header-b64-refused", "The b64 header (RFC 7797 unencoded payload) is refused.",
+         step(tok(b64=False), fail("malformed")))
     case("nickname-not-identity", "nickname never authorizes: a nickname matching an allowed subject "
          "does not help.", step(tok(claims(sub="intruder/1", nickname="agent/7f3d9as3")),
                                 fail("agent_not_allowed")))
@@ -471,8 +483,11 @@ def build_verify_cases() -> None:
          step(good, fail("scope_not_allowed"), scope="tickets:read admin"), tags=("scope",))
     case("scope-asserted", "With no request scope, the grant's scope claim is the request.",
          step(tok(claims(scope="comments:write")), ok(scope="comments:write")), tags=("scope", "accept"))
-    case("scope-asserted-not-allowed", "The grant's scope claim asks for more than the policy allows.",
-         step(tok(claims(scope="tickets:read admin")), fail("scope_not_allowed")), tags=("scope",))
+    case("scope-asserted-intersection", "Without a request scope, the grant's scope claim is narrowed to the "
+         "policy (the AS may grant a subset).",
+         step(tok(claims(scope="admin tickets:read")), ok(scope="tickets:read")), tags=("scope", "accept"))
+    case("scope-asserted-none-allowed", "Without a request scope, none of the grant's scopes is allowed.",
+         step(tok(claims(scope="admin")), fail("scope_not_allowed")), tags=("scope",))
     case("scope-request-outside-assertion", "The request asks for a scope the grant does not assert.",
          step(tok(claims(scope="tickets:read")), fail("scope_not_allowed"), scope="comments:write"),
          tags=("scope",))
@@ -610,7 +625,7 @@ def build_verify_cases() -> None:
         "profile_id": "capp_01Qw9tHnKj5Rz3mXb7PvL2cY", "platform": "slack",
         "slack_workspace_id": "T01HX7RQKPZT", "slack_channel_id": "C01MZ4KVNXRT",
     }
-    ct_http = {CT_DISCOVERY: [resp({"issuer": CT_ISSUER, "jwks_uri": CT_JWKS})], CT_JWKS: [resp(jwks(K1))]}
+    ct_http = {CT_JWKS: [resp(jwks(K1))]}
     ct_reg = {"id": "claude-tag", "profile": "claude_tag", "tenant": {"claim": "tenant", "value": CT_ORG},
               "policy": {"scopes": ["tickets:read"], "default_scope": "tickets:read"}}
     ct_ok = ok(CT_SUB, issuer=CT_ISSUER, tenant=CT_ORG)
@@ -618,8 +633,20 @@ def build_verify_cases() -> None:
     def ct(c: dict[str, Any] = ct_claims, **hdr: Any) -> str:
         return compact(header(K1, **hdr), c, K1)
 
-    case("claude-tag-accept", "Claude Tag profile: shared issuer, pinned org, 10-minute grant.",
-         step(ct(), ct_ok), registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag", "accept"))
+    case("claude-tag-accept", "Claude Tag profile: shared issuer, pinned org, 10-minute grant, keys from the "
+         "documented JWKS URL.",
+         step(ct(), ct_ok), registrations=[ct_reg], http=copy.deepcopy(ct_http), expect_fetches={CT_JWKS: 1},
+         tags=("claude_tag", "accept"))
+    case("claude-tag-typ-application-jwt", "Claude Tag profile: application/jwt is the same media type.",
+         step(ct(typ="application/JWT"), ct_ok), registrations=[ct_reg], http=copy.deepcopy(ct_http),
+         tags=("claude_tag", "accept", "typ"))
+    case("claude-tag-typ-null", "Claude Tag profile: typ null is present and invalid, not absent.",
+         step(compact(dict(header(K1), typ=None), ct_claims, K1), fail("typ_invalid")),
+         registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag", "typ"))
+    case("typ-jwt-plain-registration-with-claude-tag-present", "typ JWT is still refused for a plain "
+         "registration when a Claude Tag registration also exists.",
+         step(tok(typ="JWT"), fail("typ_invalid")), registrations=[reg(), ct_reg], http=copy.deepcopy(ct_http),
+         tags=("claude_tag", "typ"))
     case("claude-tag-typ-jwt", "Claude Tag profile also accepts typ JWT, which Claude Tag tokens may carry.",
          step(ct(typ="JWT"), ct_ok), registrations=[ct_reg], http=copy.deepcopy(ct_http),
          tags=("claude_tag", "accept"))
@@ -632,7 +659,7 @@ def build_verify_cases() -> None:
     case("claude-tag-off-by-default", "Without the profile, a Claude Tag token for a plain registration of "
          "the same issuer is held to the default lifetime.",
          step(ct(), fail("lifetime_exceeded")),
-         registrations=[{"id": "ct-plain", "issuer": CT_ISSUER, "discovery": "openid",
+         registrations=[{"id": "ct-plain", "issuer": CT_ISSUER, "jwks_uri": CT_JWKS,
                          "tenant": {"claim": "tenant", "value": CT_ORG},
                          "policy": {"subject_prefix": f"wimse://identity.anthropic.com/org/{CT_ORG}/agent/",
                                     "default_scope": "tickets:read", "scopes": ["tickets:read"]}}],
@@ -644,12 +671,18 @@ def build_verify_cases() -> None:
     case("claude-tag-sub-other-org", "Claude Tag profile: tenant matches but sub names another org.",
          step(ct(dict(ct_claims, sub=CT_SUB.replace(CT_ORG, "org_other"))), fail("agent_not_allowed")),
          registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
+    case("claude-tag-sub-extra-path", "Claude Tag profile: the agent id is one segment of [A-Za-z0-9_-].",
+         step(ct(dict(ct_claims, sub=CT_SUB + "/x")), fail("agent_not_allowed")),
+         registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
+    case("claude-tag-sub-empty-id", "Claude Tag profile: the agent id is not empty.",
+         step(ct(dict(ct_claims, sub=f"wimse://identity.anthropic.com/org/{CT_ORG}/agent/")), fail("agent_not_allowed")),
+         registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
     case("claude-tag-lifetime", "Claude Tag profile: more than 600 s is too long.",
          step(ct(dict(ct_claims, exp=NOW + 600)), fail("lifetime_exceeded")),
          registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
     case("claude-tag-es384", "Claude Tag profile: ES256 only.",
          step(compact(header(K384), ct_claims, K384), fail("alg_not_allowed")),
-         registrations=[ct_reg], http={CT_DISCOVERY: ct_http[CT_DISCOVERY], CT_JWKS: [resp(jwks(K1, K384))]},
+         registrations=[ct_reg], http={CT_JWKS: [resp(jwks(K1, K384))]},
          tags=("claude_tag",))
     ct_reg_subjects = dict(ct_reg, policy={"subjects": [CT_SUB], "default_scope": "tickets:read",
                                            "scopes": ["tickets:read"]})
@@ -677,9 +710,455 @@ def build_verify_cases() -> None:
                 "keys_missing")
     config_case("config-alg-none", "none is never allowed.", [reg(algorithms=["none"])], "alg_forbidden")
     config_case("config-alg-hs256", "HMAC is never allowed.", [reg(algorithms=["HS256"])], "alg_forbidden")
-    config_case("config-claude-tag-no-tenant", "The Claude Tag profile requires a pinned org.",
-                [{"id": "claude-tag", "profile": "claude_tag", "policy": {"default_scope": "x", "scopes": ["x"]}}],
-                "tenant_required")
+    config_case("config-claude-tag-no-tenant", "The Claude Tag profile requires a pinned org (checked first).",
+                [{"id": "claude-tag", "profile": "claude_tag"}], "tenant_required")
+    build_revision_cases()
+
+
+# --------------------------------------------------------------------------- revision 2 cases
+# Added after independent review: exact parsing rules, check order (two faults per case),
+# key selection and refetch details, tenants, scope, policy and configuration validation.
+
+B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+ED_L = 2**252 + 27742317777372353535851937790883648493
+FIXTURES = Path(__file__).resolve().parent / "fixtures.json"
+
+
+def compact_raw(header_bytes: bytes, payload_bytes: bytes, key: dict[str, Any]) -> str:
+    from jose import sign_bytes
+
+    si = f"{b64u(header_bytes)}.{b64u(payload_bytes)}"
+    return si + "." + b64u(sign_bytes(key["alg"], key, si.encode()))
+
+
+def with_sig(token: str, sig: bytes) -> str:
+    h, p, _ = token.split(".")
+    return f"{h}.{p}.{b64u(sig)}"
+
+
+def fixture_ps256() -> str:
+    """PS256 signatures are randomised, so one token is generated once and kept as a fixture."""
+    data = json.loads(FIXTURES.read_text()) if FIXTURES.exists() else {}
+    if "ps256" not in data:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        from jose import private_key
+
+        hdr = canonical({"typ": WAG_TYP, "alg": "PS256", "kid": RS["kid"]})
+        si = f"{b64u(hdr.encode())}.{b64u(canonical(claims(jti='ps256-fixture')).encode())}"
+        sig = private_key(RS).sign(si.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32),
+                                   hashes.SHA256())
+        data["ps256"] = si + "." + b64u(sig)
+        FIXTURES.write_text(json.dumps(data, indent=2) + "\n")
+    return str(data["ps256"])
+
+
+def exact_size_token(size: int) -> str:
+    for n in range(size):
+        t = tok(claims(pad="x" * n))
+        if len(t) == size:
+            return t
+        if len(t) > size:
+            break
+    for n in range(size):  # shift by changing the jti length
+        for j in range(1, 4):
+            t = tok(claims(pad="x" * n, jti="j" * j))
+            if len(t) == size:
+                return t
+    raise SystemExit("cannot build an exact-size token")
+
+
+def build_revision_cases() -> None:
+    good = tok()
+    h, p, sgn = good.split(".")
+
+    # ---- strict base64url on every segment, including the signature ----------
+    last = sgn[-1]
+    flipped = B64_ALPHABET[B64_ALPHABET.index(last) | 1]
+    assert flipped != last
+    case("b64-signature-trailing-bits", "Unused trailing bits of the signature segment are not zero.",
+         step(f"{h}.{p}.{sgn[:-1]}{flipped}", fail("malformed")), tags=("base64",))
+    case("b64-signature-padded", "Padding on the signature segment.", step(good + "==", fail("malformed")),
+         tags=("base64",))
+    case("b64-signature-newline", "A newline inside the signature segment.",
+         step(f"{h}.{p}.{sgn[:20]}\n{sgn[20:]}", fail("malformed")), tags=("base64",))
+    j = 0
+    while True:
+        t = tok(claims(jti=f"std-alphabet-{j}"))
+        if "-" in t.split(".")[2] or "_" in t.split(".")[2]:
+            break
+        j += 1
+    th, tp, ts = t.split(".")
+    case("b64-signature-standard-alphabet", "The standard base64 alphabet (+ /) in the signature segment.",
+         step(f"{th}.{tp}.{ts.replace('-', '+').replace('_', '/')}", fail("malformed")), tags=("base64",))
+
+    # ---- I-JSON ----------------------------------------------------------------
+    body = canonical(claims())
+    hdr = canonical(header()).encode()
+    case("json-bom", "A UTF-8 byte order mark before the claims set.",
+         step(compact_raw(hdr, b"\xef\xbb\xbf" + body.encode(), K1), fail("malformed")), tags=("json",))
+    case("json-invalid-utf8", "Invalid UTF-8 inside a claim value.",
+         step(compact_raw(hdr, body.encode().replace(b"Database", b"Data\xffbase"), K1), fail("malformed")),
+         tags=("json",))
+    case("json-lone-surrogate", "An unpaired UTF-16 surrogate escape in a string.",
+         step(compact_raw(hdr, body.replace('"agent/7f3d9as3"', '"agent/\\ud800"').encode(), K1),
+              fail("malformed")), tags=("json",))
+    case("json-surrogate-pair", "A correctly paired surrogate escape is fine.",
+         step(compact_raw(hdr, body.replace('"Database Migration helper"', '"helper \\ud83d\\ude00"').encode(), K1),
+              ok()), tags=("json", "accept"))
+    case("json-nan", "NaN is not JSON.", step(compact_raw(hdr, body.replace(f'"exp":{NOW + 110}', '"exp":NaN')
+                                                          .encode(), K1), fail("malformed")), tags=("json",))
+    case("json-number-overflow", "A number that is not finite as a double, even in an unknown claim.",
+         step(compact_raw(hdr, (body[:-1] + ',"big":1e400}').encode(), K1), fail("malformed")), tags=("json",))
+    case("json-big-integer-ok", "A large but finite number in an unknown claim is fine.",
+         step(compact_raw(hdr, (body[:-1] + ',"big":123456789012345678901234567890}').encode(), K1), ok()),
+         tags=("json", "accept"))
+    case("json-nested-duplicate", "Duplicate member names inside a nested object.",
+         step(compact_raw(hdr, (body[:-1] + ',"roles":{"a":1,"a":2}}').encode(), K1), fail("malformed")),
+         tags=("json",))
+    case("json-escaped-duplicate", "A duplicate that only appears after unescaping (\\u0073ub = sub).",
+         step(compact_raw(hdr, (body[:-1] + ',"\\u0073ub":"agent/evil"}').encode(), K1), fail("malformed")),
+         tags=("json",))
+    deep_ok = "[" * 31 + "]" * 31
+    deep_bad = "[" * 32 + "]" * 32
+    case("json-depth-32", "Nesting depth 32 (the claims object counts as 1) is accepted.",
+         step(compact_raw(hdr, (body[:-1] + f',"deep":{deep_ok}}}').encode(), K1), ok()), tags=("json", "accept"))
+    case("json-depth-33", "Nesting depth 33 is rejected.",
+         step(compact_raw(hdr, (body[:-1] + f',"deep":{deep_bad}}}').encode(), K1), fail("malformed")),
+         tags=("json",))
+    case("json-exponent-notation", "NumericDate in exponent notation.",
+         step(compact_raw(hdr, body.replace(f'"exp":{NOW + 110}', '"exp":1.78527181e9').encode(), K1), ok()),
+         tags=("json", "time", "accept"))
+    case("json-escaped-iss", "Escaped slashes in iss compare after unescaping.",
+         step(compact_raw(hdr, body.replace('"https://wip.example.com"', '"https:\\/\\/wip.example.com"')
+                          .encode(), K1), ok()), tags=("json", "accept"))
+    case("size-exactly-16384", "An assertion of exactly 16384 bytes is accepted.",
+         step(exact_size_token(16384), ok()), tags=("accept",))
+
+    # ---- typ ----------------------------------------------------------------------
+    case("typ-jwt-unknown-issuer", "typ JWT is re-checked after matching, so an unknown issuer reports "
+         "issuer_unknown.", step(tok(claims(iss="https://evil.example"), typ="JWT"), fail("issuer_unknown")),
+         tags=("typ",))
+    case("typ-with-parameters", "Media type parameters are not allowed.",
+         step(tok(typ="oauth-wag+jwt; charset=utf-8"), fail("typ_invalid")), tags=("typ",))
+    case("typ-whitespace", "Surrounding whitespace is not allowed.", step(tok(typ=" oauth-wag+jwt"),
+                                                                         fail("typ_invalid")), tags=("typ",))
+    case("typ-double-prefix", "application/ is stripped once only.",
+         step(tok(typ="application/application/oauth-wag+jwt"), fail("typ_invalid")), tags=("typ",))
+    case("typ-null", "typ null is present and invalid.", step(compact(dict(header(), typ=None), claims(), K1),
+                                                              fail("typ_invalid")), tags=("typ",))
+
+    # ---- check order: two faults, the earlier step wins --------------------------
+    def order(id: str, desc: str, token: str, reason: str, **kw: Any) -> None:
+        case(f"order-{id}", desc, step(token, fail(reason), **{k: v for k, v in kw.items()
+                                                                 if k in ("resource", "scope")}),
+             tags=("order",), **{k: v for k, v in kw.items() if k not in ("resource", "scope")})
+
+    order("typ-before-alg", "Bad typ and alg none.", compact({"typ": "JWT+x", "alg": "none"}, claims(), None),
+          "typ_invalid")
+    order("alg-before-crit", "alg none and crit.", compact({"typ": WAG_TYP, "alg": "none", "crit": ["x"]},
+                                                           claims(), None), "alg_not_allowed")
+    order("crit-before-iss", "crit and missing iss.", tok(drop(claims(), "iss"), crit=["x"]), "crit_unsupported")
+    order("issuer-before-alg-list", "Unknown issuer and an algorithm the registrations do not allow.",
+          tok(claims(iss="https://evil.example"), key=K384), "issuer_unknown")
+    order("alg-list-before-key", "Algorithm not allowed and unknown kid.", tok(key=K384, kid="nope"),
+          "alg_not_allowed")
+    bad_sig_expired = with_sig(tok(claims(iat=NOW - 200, exp=NOW - 60)), b"\x01" * 64)
+    order("signature-before-expired", "Bad signature on an expired grant.", bad_sig_expired, "signature_invalid")
+    order("sub-before-aud", "Missing sub and wrong aud.", tok(drop(claims(aud="https://x.example"), "sub")),
+          "claim_missing")
+    order("jti-type-before-cnf", "jti empty and cnf present.", tok(claims(jti="", cnf={"jkt": "x"})),
+          "claim_invalid")
+    order("cnf-before-aud", "cnf and wrong aud.", tok(claims(aud="https://x.example", cnf={"jkt": "x"})),
+          "cnf_unsupported")
+    order("aud-before-expired", "Wrong aud on an expired grant.",
+          tok(claims(aud="https://x.example", iat=NOW - 200, exp=NOW - 60)), "aud_mismatch")
+    order("expired-before-nbf", "Expired with nbf in the future.",
+          tok(claims(iat=NOW - 200, exp=NOW - 60, nbf=NOW + 100)), "expired")
+    order("nbf-before-lifetime", "nbf in the future and lifetime too long.",
+          tok(claims(iat=NOW - 10, exp=NOW + 500, nbf=NOW + 100)), "not_yet_valid")
+    order("lifetime-before-aud-tenant", "Lifetime too long and an unexpected aud_tenant.",
+          tok(claims(iat=NOW - 10, exp=NOW + 500, aud_tenant="x")), "lifetime_exceeded")
+    order("aud-tenant-before-policy", "Unexpected aud_tenant and a disallowed agent.",
+          tok(claims(aud_tenant="x", sub="intruder/1")), "aud_tenant_invalid")
+    order("policy-before-resource", "Disallowed agent and disallowed resource.", tok(claims(sub="intruder/1")),
+          "agent_not_allowed", resource="https://other.example/mcp",
+          registrations=[reg(policy=dict(DEFAULT_POLICY, resources=[RESOURCE]))])
+    order("resource-before-scope", "Disallowed resource and disallowed scope.", good, "resource_not_allowed",
+          resource="https://other.example/mcp", scope="admin",
+          registrations=[reg(policy=dict(DEFAULT_POLICY, resources=[RESOURCE]))])
+    case("order-scope-before-replay", "A replayed grant with a disallowed scope reports the scope.",
+         [step(good, ok()), step(good, fail("scope_not_allowed"), scope="admin")], tags=("order",))
+    order("exp-before-iat-type", "exp invalid and iat missing: claims are checked in order sub, aud, exp, iat, jti.",
+          tok(drop(claims(exp="x"), "iat")), "claim_invalid")
+
+    # ---- claims -------------------------------------------------------------------
+    case("exp-before-iat", "exp earlier than iat.", step(tok(claims(iat=NOW, exp=NOW - 1)), fail("claim_invalid")),
+         tags=("claims", "time"))
+    case("exp-equals-iat", "exp equal to iat.", step(tok(claims(iat=NOW, exp=NOW)), fail("claim_invalid")),
+         tags=("claims", "time"))
+    case("nbf-null", "Optional claim nbf present as null.", step(tok(claims(nbf=None)), fail("claim_invalid")),
+         tags=("claims",))
+    case("scope-null", "Optional claim scope present as null.", step(tok(claims(scope=None)), fail("claim_invalid")),
+         tags=("claims",))
+    case("aud-array-null", "aud [null].", step(tok(claims(aud=[None])), fail("claim_invalid")), tags=("aud",))
+    case("aud-array-duplicate", "aud with our issuer twice is still two values.",
+         step(tok(claims(aud=[AS, AS])), fail("aud_mismatch")), tags=("aud",))
+    case("aud-empty-string", "aud empty string.", step(tok(claims(aud="")), fail("aud_mismatch")), tags=("aud",))
+    case("exp-zero", "exp 0 (1970) is expired.", step(tok(claims(iat=-100, exp=0)), fail("expired")), tags=("time",))
+    case("iss-trailing-slash", "iss compares exactly: a trailing slash differs.",
+         step(tok(claims(iss=WIP + "/")), fail("issuer_unknown")), tags=("issuer",))
+    case("iss-host-case", "iss compares exactly: host case differs.",
+         step(tok(claims(iss="https://WIP.example.com")), fail("issuer_unknown")), tags=("issuer",))
+    nfc, nfd = "agent/café", "agent/café"
+    pol_nfc = {"subjects": [nfc], "default_scope": "tickets:read", "scopes": ["tickets:read"]}
+    case("sub-no-unicode-normalization", "No Unicode normalisation: NFD does not match an NFC allow-list entry.",
+         step(tok(claims(sub=nfd)), fail("agent_not_allowed")), registrations=[reg(policy=pol_nfc)],
+         tags=("policy",))
+    case("sub-unicode-exact", "The exact NFC subject matches.", step(tok(claims(sub=nfc)), ok(nfc)),
+         registrations=[reg(policy=pol_nfc)], tags=("policy", "accept"))
+    case("replay-same-jti-other-sub", "Replay is keyed on (issuer, tenant, jti), not on sub.",
+         [step(good, ok()), step(tok(claims(sub="agent/other")), fail("replay"))], tags=("replay",))
+    case("aud-tenant-not-string", "aud_tenant that is not a string.",
+         step(tok(claims(aud_tenant=5)), fail("aud_tenant_invalid")), registrations=[reg(aud_tenants=["5"])],
+         tags=("aud_tenant",))
+    pol_num = dict(DEFAULT_POLICY, claims={"tier": ["1"]})
+    case("policy-claim-number-vs-string", "Policy claim values are strings; a number never matches.",
+         step(tok(claims(tier=1)), fail("agent_not_allowed")), registrations=[reg(policy=pol_num)], tags=("policy",))
+
+    # ---- keys -----------------------------------------------------------------------
+    case("kid-empty-string", "An empty kid matches nothing.", step(tok(kid=""), fail("key_not_found")),
+         tags=("keys",))
+    case("kid-number", "A non-string kid.", step(tok(kid=1), fail("key_not_found")), tags=("keys",))
+    k1_nokid = {k: v for k, v in public_jwk(K1).items() if k != "kid"}
+    case("kid-token-key-without-kid", "A kid in the grant never matches a key without kid.",
+         step(good, fail("key_not_found")), registrations=[reg(jwks={"keys": [k1_nokid]})], tags=("keys",))
+    case("kid-absent-key-without-kid", "No kid on either side, one fitting key.",
+         step(tok(kid=None), ok()), registrations=[reg(jwks={"keys": [k1_nokid]})], tags=("keys", "accept"))
+    dup1 = dict(public_jwk(K1), kid="dup")
+    dup2 = dict(public_jwk(K2), kid="dup")
+    case("kid-duplicate-in-set", "Several keys share a kid: every fitting one is tried.",
+         step(compact(header(K2, kid="dup"), claims(), K2), ok()),
+         registrations=[reg(jwks={"keys": [dup1, dup2]})], tags=("keys", "accept"))
+    bare = {k: v for k, v in public_jwk(K1).items() if k not in ("alg", "use")}
+    case("key-without-alg-or-use", "A key without alg and use is selected by its type and curve.",
+         step(good, ok()), registrations=[reg(jwks={"keys": [bare]})], tags=("keys", "accept"))
+    off_curve = dict(public_jwk(K2), kid="bad-point", y=public_jwk(K1)["y"])
+    rsa_small = {"kty": "RSA", "kid": "rsa-1024", "alg": "RS256", "n": b64u(b"\xc1" + b"\x01" * 127), "e": "AQAB"}
+    oct_key = {"kty": "oct", "kid": "oct", "k": "c2VjcmV0"}
+    x25519 = {"kty": "OKP", "crv": "X25519", "kid": "x", "x": public_jwk(ED)["x"]}
+    enc = dict(public_jwk(K2), kid="enc-key", use="enc")
+    noverify = dict(public_jwk(K2), kid="no-verify", key_ops=["encrypt"])
+    mixed = {"keys": [oct_key, off_curve, rsa_small, x25519, enc, noverify, public_jwk(K1)]}
+    case("jwks-partially-unusable", "Unusable keys in a set are skipped; the usable one verifies.",
+         step(good, ok()), registrations=[reg(jwks=mixed)], tags=("keys", "accept"))
+    for kid, desc in (("bad-point", "an EC point not on the curve"), ("rsa-1024", "an RSA key under 2048 bits"),
+                      ("enc-key", "a key with use enc"), ("no-verify", "a key whose key_ops exclude verify")):
+        signer = RS if kid == "rsa-1024" else K2
+        hdr_k = header(signer, kid=kid)
+        case(f"key-skipped-{kid}", f"A grant naming {desc} finds no key.",
+             step(compact(hdr_k, claims(), signer), fail("key_not_found")),
+             registrations=[reg(jwks=mixed, algorithms=["ES256", "RS256"])], tags=("keys",))
+    case("kid-names-p384-key-for-es256", "ES256 header whose kid names a P-384 key.",
+         step(compact(header(K1, kid=K384["kid"]), claims(), K1), fail("key_not_found")),
+         registrations=[reg(jwks=jwks(K1, K384), algorithms=["ES256", "ES384"])], tags=("keys",))
+    case("kid-names-ec-key-for-rs256", "RS256 header whose kid names an EC key while an RSA key exists.",
+         step(compact(header(RS, kid=K1["kid"]), claims(), RS), fail("key_not_found")),
+         registrations=[reg(jwks=jwks(K1, RS), algorithms=["ES256", "RS256"])], tags=("keys",))
+    case("ps256", "PS256 (randomised signature, kept as a fixture) when allowed.",
+         step(fixture_ps256(), ok()),
+         registrations=[reg(jwks={"keys": [{k: v for k, v in public_jwk(RS).items() if k != "alg"}]},
+                            algorithms=["PS256"])],
+         tags=("keys", "accept"))
+    case("signature-all-zero", "ES256 r = s = 0 (CVE-2022-21449).", step(with_sig(good, b"\x00" * 64),
+                                                                         fail("signature_invalid")), tags=("sig",))
+    case("signature-empty", "Empty signature segment.", step(f"{h}.{p}.", fail("signature_invalid")), tags=("sig",))
+    raw_sig = __import__("jose").b64u_decode(sgn)
+    case("signature-63-bytes", "ES256 signature one byte short.", step(with_sig(good, raw_sig[:63]),
+                                                                      fail("signature_invalid")), tags=("sig",))
+    case("signature-65-bytes", "ES256 signature one byte long.", step(with_sig(good, raw_sig + b"\x00"),
+                                                                     fail("signature_invalid")), tags=("sig",))
+    ed_tok = tok(key=ED)
+    ed_sig = __import__("jose").b64u_decode(ed_tok.split(".")[2])
+    s_val = int.from_bytes(ed_sig[32:], "little") + ED_L
+    ed_bad = ed_sig[:32] + s_val.to_bytes(32, "little")
+    case("eddsa-non-canonical-s", "Ed25519 signature with S >= L (malleable form) is rejected.",
+         step(with_sig(ed_tok, ed_bad), fail("signature_invalid")),
+         registrations=[reg(jwks=jwks(ED), algorithms=["EdDSA"])], tags=("sig",))
+    case("header-x5u-x5c-refused", "x5u/x5c headers are never used.",
+         step(compact(header(ATTACKER, x5u="https://evil.example/cert", x5c=["MIIB"]), claims(), ATTACKER),
+              fail("malformed")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
+         http={WIP_JWKS: [resp(jwks(K1))], "https://evil.example/cert": [resp(jwks(ATTACKER))]},
+         expect_fetches={WIP_JWKS: 0, "https://evil.example/cert": 0}, tags=("keys",))
+    case("header-jku-refused-url-registration", "jku is never fetched, also for URL-based registrations.",
+         step(compact(header(ATTACKER, jku="https://evil.example/jwks.json"), claims(), ATTACKER),
+              fail("malformed")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
+         http={WIP_JWKS: [resp(jwks(K1))], "https://evil.example/jwks.json": [resp(jwks(ATTACKER))]},
+         expect_fetches={WIP_JWKS: 0, "https://evil.example/jwks.json": 0}, tags=("keys",))
+    case("header-jwk-reusing-kid-refused", "An embedded jwk reusing a registered kid: the registered key is used.",
+         step(compact(header(K1, jwk=public_jwk(ATTACKER)), claims(), ATTACKER), fail("malformed")),
+         tags=("keys",))
+    case("header-jwk-no-kid-refused", "An embedded jwk without kid against a one-key registration.",
+         step(compact(header(ATTACKER, kid=None, jwk=public_jwk(ATTACKER)), claims(), ATTACKER),
+              fail("malformed")), registrations=[reg(jwks=jwks(K1))], tags=("keys",))
+
+    # ---- fetching and caching -----------------------------------------------------------
+    url_reg = [reg(jwks=None, jwks_uri=WIP_JWKS)]
+    case("jwks-first-request-unknown-kid", "The initial fetch counts: no immediate second fetch.",
+         step(tok(key=K2), fail("key_not_found")), registrations=url_reg,
+         http={WIP_JWKS: [resp(jwks(K1)), resp(jwks(K1, K2))]}, expect_fetches={WIP_JWKS: 1}, tags=("fetch",))
+    case("jwks-refetch-at-interval", "Exactly key_refetch_interval after the last fetch, a refetch is allowed.",
+         [step(good, ok()), step(tok(claims(jti="j2"), key=K2), ok(), now=NOW + 30)], registrations=url_reg,
+         http={WIP_JWKS: [resp(jwks(K1)), resp(jwks(K1, K2))]}, expect_fetches={WIP_JWKS: 2}, tags=("fetch",))
+    case("jwks-failure-rate-limited", "After a failed fetch, no new attempt until the interval passes.",
+         [step(good, fail("keys_unavailable")), step(tok(claims(jti="j2")), fail("keys_unavailable"), now=NOW + 10),
+          step(tok(claims(jti="j3")), ok(), now=NOW + 30)], registrations=url_reg,
+         http={WIP_JWKS: [resp(None, 500), resp(jwks(K1))]}, expect_fetches={WIP_JWKS: 2}, tags=("fetch",))
+    case("jwks-stale-served-on-failure", "Cache expired and the refresh fails: the last good keys keep working.",
+         [step(good, ok()), step(tok(claims(jti="j2", iat=NOW + 390, exp=NOW + 450)), ok(), now=NOW + 400)],
+         registrations=url_reg, http={WIP_JWKS: [resp(jwks(K1)), resp(None, 503)]},
+         expect_fetches={WIP_JWKS: 2}, tags=("fetch",))
+    case("jwks-cache-ttl", "Within key_cache_ttl the keys are reused; at the TTL they are refetched.",
+         [step(good, ok()), step(tok(claims(jti="j2", iat=NOW + 290, exp=NOW + 350)), ok(), now=NOW + 299),
+          step(tok(claims(jti="j3", iat=NOW + 290, exp=NOW + 350)), ok(), now=NOW + 300)],
+         registrations=url_reg, http={WIP_JWKS: [resp(jwks(K1))]}, expect_fetches={WIP_JWKS: 2}, tags=("fetch",))
+    case("jwks-refetch-fails-unknown-kid", "Unknown kid and the refetch fails: retryable.",
+         [step(good, ok()), step(tok(claims(jti="j2"), key=K2), fail("keys_unavailable"), now=NOW + 60)],
+         registrations=url_reg, http={WIP_JWKS: [resp(jwks(K1)), resp(None, 500)]},
+         expect_fetches={WIP_JWKS: 2}, tags=("fetch",))
+    case("jwks-redirect-not-followed", "A redirect from the key endpoint is a failure.",
+         step(good, fail("keys_unavailable")), registrations=url_reg, http={WIP_JWKS: [resp(None, 302)]},
+         tags=("fetch",))
+    case("jwks-not-json", "Key endpoint returns something that is not JSON.",
+         step(good, fail("keys_unavailable")), registrations=url_reg,
+         http={WIP_JWKS: [resp(None, raw="<html>oops</html>")]}, tags=("fetch",))
+    disc = WIP + "/.well-known/openid-configuration"
+    case("discovery-rotation-refetches-both", "A refresh re-reads the discovery document and the JWK Set.",
+         [step(good, ok()), step(tok(claims(jti="j2"), key=K2), ok(), now=NOW + 60)],
+         registrations=[reg(jwks=None, discovery="openid")],
+         http={disc: [resp({"issuer": WIP, "jwks_uri": WIP_JWKS})], WIP_JWKS: [resp(jwks(K1)), resp(jwks(K1, K2))]},
+         expect_fetches={disc: 2, WIP_JWKS: 2}, tags=("fetch",))
+    d8414 = WIP + "/.well-known/oauth-authorization-server"
+    case("discovery-rfc8414-no-path", "RFC 8414 discovery for an issuer without a path.", step(good, ok()),
+         registrations=[reg(jwks=None, discovery="oauth")],
+         http={d8414: [resp({"issuer": WIP, "jwks_uri": WIP_JWKS})], WIP_JWKS: [resp(jwks(K1))]},
+         expect_fetches={d8414: 1, WIP_JWKS: 1}, tags=("fetch", "accept"))
+    case("discovery-issuer-trailing-slash", "OIDC discovery strips one trailing slash before appending.",
+         step(tok(claims(iss=WIP + "/")), ok(issuer=WIP + "/")),
+         registrations=[reg(issuer=WIP + "/", jwks=None, discovery="openid")],
+         http={disc: [resp({"issuer": WIP + "/", "jwks_uri": WIP_JWKS})], WIP_JWKS: [resp(jwks(K1))]},
+         expect_fetches={disc: 1}, tags=("fetch", "accept"))
+
+    # ---- Anthropic Managed Agents with aud_tenant ------------------------------------
+    ma_disc = MA_ISSUER + "/.well-known/openid-configuration"
+    ma_jwks = MA_ISSUER + "/jwks.json"
+    ma_claims = {
+        "iss": MA_ISSUER, "sub": MA_SUB, "aud": [AS], "iat": NOW - 5, "nbf": NOW - 20, "exp": NOW + 40,
+        "jti": "K7QZ3M2XVBN4WJ5RT6YHCD2PLF", "tenant": "iss_abcdefghijklmnopqrstuv", "aud_tenant": "acme-prod",
+        "workspace": "wrkspc_01JwQvzr7rXLA5AGx3HKfFUJ", "agent_id": "agent_011CYm1BLqPXpQRk5khsSXrs",
+        "platform": "managed_agents", "scope": "tickets:read",
+    }
+    ma_policy = {"subject_prefix": MA_SUB.rsplit("/agent/", 1)[0] + "/agent/", "scopes": ["tickets:read"]}
+    ma_http = {ma_disc: [resp({"issuer": MA_ISSUER, "jwks_uri": ma_jwks})], ma_jwks: [resp(jwks(K1))]}
+    case("anthropic-managed-agents-aud-tenant", "Managed Agents grant carrying aud_tenant, configured.",
+         step(compact(header(K1), ma_claims, K1), ok(MA_SUB, issuer=MA_ISSUER)),
+         registrations=[reg(id="ma", issuer=MA_ISSUER, jwks=None, discovery="openid", aud_tenants=["acme-prod"],
+                            policy=ma_policy)], http=copy.deepcopy(ma_http), tags=("anthropic", "accept"))
+    case("anthropic-managed-agents-aud-tenant-unconfigured", "Managed Agents grant addressed to an account "
+         "this deployment does not configure.",
+         step(compact(header(K1), ma_claims, K1), fail("aud_tenant_invalid")),
+         registrations=[reg(id="ma", issuer=MA_ISSUER, jwks=None, discovery="openid", policy=ma_policy)],
+         http=copy.deepcopy(ma_http), tags=("anthropic",))
+
+    case("json-noncharacter", "Unicode noncharacters are not I-JSON.",
+         step(compact_raw(hdr, body.replace('"Database Migration helper"', '"helper \\uffff"').encode(), K1),
+              fail("malformed")), tags=("json",))
+    case("scope-grant-claim-spaces-only", "A grant scope claim of only spaces has no tokens: it neither "
+         "restricts the request nor is requested.",
+         [step(tok(claims(scope="   ")), ok(scope="comments:write"), scope="comments:write"),
+          step(tok(claims(scope="   ", jti="j2")), ok(scope="tickets:read"))], tags=("scope", "accept"))
+    d8414s = WIP + "/.well-known/oauth-authorization-server/t1"
+    case("discovery-rfc8414-trailing-slash", "RFC 8414 3.1: one terminating slash of the issuer path is removed.",
+         step(tok(claims(iss=WIP + "/t1/")), ok(issuer=WIP + "/t1/")),
+         registrations=[reg(issuer=WIP + "/t1/", jwks=None, discovery="oauth")],
+         http={d8414s: [resp({"issuer": WIP + "/t1/", "jwks_uri": WIP_JWKS})], WIP_JWKS: [resp(jwks(K1))]},
+         expect_fetches={d8414s: 1}, tags=("fetch", "accept"))
+    case("jwks-uri-with-query", "A jwks_uri may carry a query string.", step(good, ok()),
+         registrations=[reg(jwks=None, jwks_uri=WIP_JWKS + "?v=2")],
+         http={WIP_JWKS + "?v=2": [resp(jwks(K1))]}, tags=("fetch", "accept"))
+    config_case("config-aud-tenants-empty", "An empty aud_tenants list is a mistake, not 'not configured'.",
+                [reg(aud_tenants=[])], "policy_invalid")
+
+    # ---- scope details ------------------------------------------------------------------
+    case("scope-tab-is-not-a-separator", "Only U+0020 separates scopes.",
+         step(good, fail("scope_not_allowed"), scope="tickets:read\tcomments:write"), tags=("scope",))
+    case("scope-whitespace-only", "A request scope of only spaces counts as none.",
+         step(good, ok(scope="tickets:read"), scope="   "), tags=("scope", "accept"))
+
+    # ---- tenants ------------------------------------------------------------------------
+    case("tenant-claim-name-is-part-of-pin", "A grant carrying the pin under another claim name does not match.",
+         step(tok(claims(iss=SHARED, org="ten_A")), fail("tenant_unknown")),
+         registrations=[reg(id="tenant-a", issuer=SHARED, jwks=jwks(K1), tenant={"claim": "tenant", "value": "ten_A"})],
+         tags=("tenant",))
+
+    # ---- configuration --------------------------------------------------------------------
+    jw = jwks(K1)
+    config_case("config-tenant-claims-differ", "Registrations sharing an issuer must pin the same claim name.",
+                [reg(issuer=SHARED, tenant={"claim": "tenant", "value": "a"}),
+                 reg(id="b", issuer=SHARED, tenant={"claim": "org", "value": "b"})], "issuer_ambiguous")
+    config_case("config-tenant-empty-value", "A tenant pin needs a non-empty value.",
+                [reg(tenant={"claim": "tenant", "value": ""})], "policy_invalid")
+    config_case("config-two-key-sources", "Two key sources.", [reg(jwks_uri=WIP_JWKS)], "keys_missing")
+    config_case("config-empty-jwks", "An inline JWK Set with no usable key.", [reg(jwks={"keys": []})],
+                "keys_missing")
+    config_case("config-jwks-uri-fragment", "jwks_uri has no fragment.",
+                [reg(jwks=None, jwks_uri=WIP_JWKS + "#x")], "keys_missing")
+    config_case("config-jwks-uri-http", "jwks_uri must be https.", [reg(jwks=None, jwks_uri="http://wip.example.com/j")],
+                "keys_missing")
+    config_case("config-empty-algorithms", "Empty algorithm allow-list.", [reg(algorithms=[])], "alg_forbidden")
+    config_case("config-policy-string-not-list", "A string where a list is expected never becomes a "
+                "substring match.", [reg(policy={"subjects": "agent/alice-admin"})], "policy_invalid")
+    config_case("config-policy-claim-values-not-strings", "Policy claim values are strings.",
+                [reg(policy={"claims": {"tier": [1]}})], "policy_invalid")
+    config_case("config-policy-nickname", "nickname never authorizes.",
+                [reg(policy={"subject_prefix": "agent/", "claims": {"nickname": ["Ops Admin"]}})], "policy_invalid")
+    config_case("config-policy-iss-claim-is-issuer-only", "A policy on iss alone is issuer-only.",
+                [reg(policy={"claims": {"iss": [WIP]}})], "policy_issuer_only")
+    config_case("config-policy-empty-subjects", "subjects, if present, must be non-empty.",
+                [reg(policy={"subjects": []})], "policy_invalid")
+    config_case("config-default-scope-not-allowed", "default_scope must be within scopes.",
+                [reg(policy={"subject_prefix": "agent/", "scopes": ["a"], "default_scope": "b"})], "policy_invalid")
+    config_case("config-claude-tag-with-issuer", "The Claude Tag profile fixes the issuer and keys itself.",
+                [{"id": "ct", "profile": "claude_tag", "issuer": "https://evil.example/agents",
+                  "tenant": {"claim": "tenant", "value": CT_ORG}, "policy": {"scopes": ["a"]}}], "policy_invalid")
+    config_case("config-claude-tag-with-jwks", "The Claude Tag profile fixes the keys itself.",
+                [{"id": "ct", "profile": "claude_tag", "jwks": jwks(ATTACKER),
+                  "tenant": {"claim": "tenant", "value": CT_ORG}, "policy": {"scopes": ["a"]}}], "policy_invalid")
+    config_case("config-order-issuer-before-policy", "Configuration checks run in a fixed order.",
+                [reg(issuer="http://wip.example.com", policy=None)], "issuer_invalid")
+    config_case("config-skew-too-large", "clock_skew above 60 s.", [reg()], "verifier_invalid",
+                verifier_=verifier(clock_skew=61))
+    config_case("config-max-lifetime-zero", "max_lifetime must be positive.", [reg()], "verifier_invalid",
+                verifier_=verifier(max_lifetime=0))
+    config_case("config-refetch-interval-zero", "key_refetch_interval must be at least 1.", [reg()],
+                "verifier_invalid", verifier_=verifier(key_refetch_interval=0))
+
+
+def replay_key_vectors() -> list[dict[str, Any]]:
+    import hashlib
+
+    out = []
+    for issuer, claim, value, jti in ((WIP, None, None, "7d0f5a2b-93c8-4f0e-9c33-1b6a0e6d5f10"),
+                                      (SHARED, "tenant", "ten_A", "j-1"),
+                                      (CT_ISSUER, "tenant", CT_ORG, "MX4KT2R7WBH5QZ3NDJ6PVA25FC"),
+                                      ("https://wip.example.com/café", None, None, "jé☃")):
+        h = hashlib.sha256()
+        for part in (issuer, claim, value, jti):
+            h.update(b"~" if part is None else b"%d:%s," % (len(part.encode()), part.encode()))
+        out.append({"issuer": issuer, "tenant_claim": claim, "tenant_value": value, "jti": jti,
+                    "key": "oauth-wag:jti:" + h.hexdigest()})
+    return out
 
 
 # --------------------------------------------------------------------------- sign cases
@@ -711,6 +1190,11 @@ def build_sign_cases() -> list[dict[str, Any]]:
         add(f"sign-{alg.lower()}", f"{alg} key.", dict(base, key=kid),
             {"header": {"typ": WAG_TYP, "alg": alg, "kid": kid},
              "payload": {"iss": WIP, "sub": SUB, "aud": AS, "iat": NOW, "exp": NOW + 60, "jti": "fixed-jti-1"}})
+    add("sign-nickname-astral-64", "64 astral characters are 64 code points (not 128 UTF-16 units).",
+        dict(base, nickname="\U0001F600" * 64),
+        {"header": {"typ": WAG_TYP, "alg": "ES256", "kid": "wip-es256-1"},
+         "payload": {"iss": WIP, "sub": SUB, "aud": AS, "iat": NOW, "exp": NOW + 60, "jti": "fixed-jti-1",
+                     "nickname": "\U0001F600" * 64}})
     add("sign-generated-jti", "Without an explicit jti a random one of at least 128 bits is generated.",
         {k: v for k, v in base.items() if k != "jti"},
         {"header": {"typ": WAG_TYP, "alg": "ES256", "kid": "wip-es256-1"},
@@ -725,6 +1209,9 @@ def build_sign_cases() -> list[dict[str, Any]]:
         ("sign-error-audience-two", "audience must be one value.", {"audience": [AS, "https://b.example"]}),
         ("sign-error-empty-subject", "subject must be non-empty.", {"subject": ""}),
         ("sign-error-nickname-too-long", "nickname is limited to 64 characters.", {"nickname": "n" * 65}),
+        ("sign-error-nickname-astral-65", "nickname length counts Unicode code points.",
+         {"nickname": "\U0001F600" * 65}),
+        ("sign-error-empty-jti", "jti must be non-empty.", {"jti": ""}),
     ):
         add(id, desc, dict(base, **over), {"error": "invalid_argument"})
     return out
@@ -741,7 +1228,8 @@ def build_metadata_cases() -> list[dict[str, Any]]:
         "input": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT},
         "expect": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT,
                    "grant_types_supported": [JWT_BEARER],
-                   "authorization_grant_profiles_supported": [WAG_PROFILE]},
+                   "authorization_grant_profiles_supported": [WAG_PROFILE],
+                   "token_endpoint_auth_methods_supported": ["none"]},
     })
     out.append({
         "id": "as-metadata-merge", "kind": "authorization_server",
@@ -749,15 +1237,23 @@ def build_metadata_cases() -> list[dict[str, Any]]:
         "input": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT,
                   "base": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT, "jwks_uri": AS + "/jwks",
                            "grant_types_supported": ["client_credentials", JWT_BEARER],
-                           "authorization_grant_profiles_supported": ["urn:example:other"]}},
+                           "authorization_grant_profiles_supported": ["urn:example:other"],
+                           "token_endpoint_auth_methods_supported": ["private_key_jwt"]}},
         "expect": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT, "jwks_uri": AS + "/jwks",
                    "grant_types_supported": ["client_credentials", JWT_BEARER],
-                   "authorization_grant_profiles_supported": ["urn:example:other", WAG_PROFILE]},
+                   "authorization_grant_profiles_supported": ["urn:example:other", WAG_PROFILE],
+                   "token_endpoint_auth_methods_supported": ["private_key_jwt", "none"]},
     })
     out.append({
         "id": "as-metadata-issuer-mismatch", "kind": "authorization_server",
         "description": "base metadata with a different issuer is an error.",
         "input": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT, "base": {"issuer": "https://x.example"}},
+        "expect": {"error": "invalid_argument"},
+    })
+    out.append({
+        "id": "as-metadata-token-endpoint-mismatch", "kind": "authorization_server",
+        "description": "base metadata with a different token_endpoint is an error.",
+        "input": {"issuer": AS, "token_endpoint": TOKEN_ENDPOINT, "base": {"token_endpoint": AS + "/oauth/token"}},
         "expect": {"error": "invalid_argument"},
     })
     out.append({
@@ -799,7 +1295,7 @@ def render() -> dict[str, str]:
             "generated_by": "spec/generator/generate.py (do not edit by hand)"}
     files = {
         "verify.json": dict(head, reasons={k: {"error": e, "actor": a} for k, (e, a) in REASONS.items()},
-                            config_errors=CONFIG_ERRORS, cases=CASES),
+                            config_errors=CONFIG_ERRORS, replay_keys=replay_key_vectors(), cases=CASES),
         "sign.json": dict(head, keys="spec/keys/test-keys.json", cases=build_sign_cases()),
         "metadata.json": dict(head, cases=build_metadata_cases()),
     }

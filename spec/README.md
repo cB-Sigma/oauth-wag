@@ -61,8 +61,10 @@ How to run a case:
 1. Build a verifier from `verifier` + `registrations`. If the case has
    `expect_config_error`, construction must fail with that code; stop.
 2. Install a fake HTTP fetcher serving `http`: each request to a URL returns
-   that URL's next response; the last one repeats. Any URL not listed fails.
-   Never touch the network.
+   that URL's next response; the last one repeats. A response has a `status`
+   and either `json` (serialise it) or `body` (raw text), or neither (empty
+   body). Any URL not listed fails like a network error. Never touch the
+   network.
 3. Use one fresh in-memory replay store per case (or one that always errors if
    `replay_store` is `failing`).
 4. Run `steps` in order against the **same** verifier and store, with the clock
@@ -71,6 +73,9 @@ How to run a case:
    and the `claims` subset for successes.
 6. If `expect_fetches` is present, the number of requests per listed URL must
    match exactly.
+
+`replay_keys` lists inputs and the expected replay-store key (design §4), so
+stores can be shared across languages: check your key function against it.
 
 Tags starting with `oktadev:` mark the scenarios of the oktadev/wag-dev
 sandbox (Unseen Agent, Wrong typ, Untrusted issuer, Tampered signature,
