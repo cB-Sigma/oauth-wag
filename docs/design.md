@@ -105,15 +105,15 @@ order; then `issuer_ambiguous` across registrations.
 
 | Code | When |
 |---|---|
-| `tenant_required` | Claude Tag profile without a pinned org. (A Claude Tag registration that also sets issuer, keys, algorithms, lifetime or another tenant claim: `policy_invalid`.) |
+| `tenant_required` | Claude Tag profile without a pinned org. (A Claude Tag registration that also sets keys, algorithms, lifetime, another tenant claim or an issuer other than the Claude Tag issuer: `policy_invalid`.) |
 | `issuer_invalid` | Issuer not https, has userinfo, `?` or `#`. |
-| `keys_missing` | Not exactly one key source; inline JWK Set with no usable key; `jwks_uri` not https. |
+| `keys_missing` | Not exactly one key source; inline JWK Set with no usable key; `jwks_uri` not https or with a fragment. |
 | `alg_forbidden` | Empty list, `none`, `HS*`, or an unsupported algorithm in `algorithms`. |
 | `policy_missing` | Registration without policy. |
-| `policy_invalid` | Wrong types (string instead of list, non-string claim values), empty `subjects`, `nickname` in `claims`, `default_scope` outside `scopes`, empty tenant pin, non-positive `max_lifetime`. |
+| `policy_invalid` | Wrong types (string instead of list, non-string claim values), empty `subjects` or `aud_tenants`, `nickname` in `claims`, `default_scope` outside `scopes`, empty tenant pin, non-positive `max_lifetime`, missing registration id. |
 | `policy_issuer_only` | Policy constrains nothing beyond the issuer. |
 | `issuer_ambiguous` | Duplicate registration id, or two registrations an assertion could both match: same issuer and either one unpinned, different tenant claim names, or the same value. |
-| `verifier_invalid` | `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1. |
+| `verifier_invalid` | `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1, a replay store without an insert operation. |
 
 Implementations may accept `http://localhost` (127.0.0.1, [::1]) as the
 authorization server's own issuer for local development; never for a
@@ -133,8 +133,9 @@ must produce the same reason code for the same input; the vectors enforce it.
    * header or payload that is not I-JSON (RFC 7493) text for a JSON object:
      strict UTF-8 without BOM, no unpaired surrogates (escaped or not), no
      NaN/Infinity, every number finite as an IEEE double, no duplicate member
-     names at any depth (compared after unescaping), nesting depth at most 32
-     (the outer object counts as 1).
+     names at any depth (compared after unescaping), no Unicode noncharacters
+     (U+FDD0–U+FDEF, U+xFFFE, U+xFFFF), nesting depth at most 32 (the outer
+     object counts as 1).
 2. **typ_invalid**: `typ`, if present, must be a string. Normalise: ASCII
    lower-case, then strip one leading `application/`. The result must be
    `oauth-wag+jwt` or `jwt`, or `typ` must be absent. `jwt` and absent are
@@ -187,8 +188,8 @@ must produce the same reason code for the same input; the vectors enforce it.
     **resource_not_allowed**.
 17. Scope. Scope strings are split on U+0020 only; empty tokens are dropped
     and duplicates removed keeping the first.
-    * If the request `scope` has tokens: when the grant has a non-empty
-      `scope` claim, every requested token must be in it; every requested token
+    * If the request `scope` has tokens: when the grant's `scope` claim has
+      tokens, every requested token must be in it; every requested token
       must be in policy `scopes`; otherwise **scope_not_allowed**. Granted =
       requested.
     * Else, if the grant's `scope` claim has tokens: granted = those tokens
@@ -294,9 +295,10 @@ successful fetch and the time of the last fetch **attempt**.
   discovery) and then the JWK Set. Discovery: `openid` appends
   `/.well-known/openid-configuration` to the issuer after removing one trailing
   `/`; `oauth` inserts `/.well-known/oauth-authorization-server` between host
-  and path (RFC 8414 §3; a path of `/` is dropped). The document must be a JSON
-  object whose `issuer` is identical to the registration issuer and whose
-  `jwks_uri` is https.
+  and path, after removing one terminating `/` of the path (RFC 8414 §3.1).
+  The document must be a JSON object whose `issuer` is identical to the
+  registration issuer and whose `jwks_uri` is https (a query is allowed, a
+  fragment is not).
 * A refresh may only be *attempted* when `now - last_attempt >=
   key_refetch_interval` (or there was none). Successful or not, it sets
   `last_attempt = now`.
@@ -310,8 +312,10 @@ successful fetch and the time of the last fetch **attempt**.
   followed), body over 1 MiB or not JSON, not a JWK Set (`keys` array), or a
   bad discovery document. Unusable keys inside a JWK Set are skipped, not a
   failure.
-* HTTP: https only, 5 s timeout, `Accept: application/json`.
-* Concurrent requests for one registration share one refresh.
+* HTTP: https only, an overall 5 s deadline per document (connection, DNS and
+  body included), `Accept: application/json`.
+* Concurrent requests for one registration share one refresh. Requests whose
+  `kid` is in fresh cached keys never wait for a refresh in progress.
 
 Rationale: an attacker without a valid grant can name an unknown `kid`; the
 attempt-based limit bounds outbound fetches to one per interval, including
@@ -372,6 +376,13 @@ ttl`). Store errors fail closed.
 * **D11 Access tokens from the helpers live 300 s by default** even though
   Anthropic grants live 45 s: Anthropic's own example uses `expires_in: 300` and
   Claude Tag only caches tokens of at least 300 s. Configurable.
+* **D13 Access-token `sub` is the agent's `sub`.** In tokens minted by the
+  helpers, `sub` is unique only together with `client_id` (`wag:<registration>`)
+  and the `wag` claim (`iss`, `tenant`); the MCP SDK's principal is
+  `(client_id, iss, sub)`, which is unique. Applications that key on `sub` alone
+  must use the full agent key instead.
+* **D14 Verifier settings are immutable** after construction (frozen in
+  Python), so validation cannot be bypassed by mutation.
 * **D12 MCP helpers only mint tokens for their own resource** and require
   `require_resource`, so a token for this server can never be minted for
   another audience.

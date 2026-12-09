@@ -20,10 +20,12 @@ CLAUDE_TAG_SUBJECT_PREFIX = "wimse://identity.anthropic.com/org/{org}/agent/"
 UNAUTHORIZING_CLAIMS = frozenset({"nickname"})
 
 
-LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
-def check_issuer_url(value: Any, what: str = "issuer", *, allow_loopback_http: bool = False) -> None:
+def check_issuer_url(
+    value: Any, what: str = "issuer", *, allow_loopback_http: bool = False, allow_query: bool = False
+) -> None:
     """https URL with a host and no query, fragment or userinfo (RFC 8414 section 2).
 
     ``allow_loopback_http`` also admits ``http://localhost`` (and 127.0.0.1, [::1]) for
@@ -33,15 +35,14 @@ def check_issuer_url(value: Any, what: str = "issuer", *, allow_loopback_http: b
         raise ValueError(f"{what} must be a string")
     parts = urlsplit(value)
     scheme_ok = parts.scheme == "https" or (
-        allow_loopback_http and parts.scheme == "http" and parts.netloc.rsplit(":", 1)[0] in LOOPBACK_HOSTS
+        allow_loopback_http and parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
     )
     if (
         not scheme_ok
         or not parts.hostname
         or "@" in parts.netloc
-        or parts.query
+        or ((parts.query or "?" in value) and not allow_query)
         or parts.fragment
-        or "?" in value
         or "#" in value
     ):
         raise ValueError(f"{what} must be an https URL without query or fragment: {value!r}")
@@ -200,6 +201,8 @@ class Registration:
             raise ConfigError("policy_invalid", f"unknown registration fields {sorted(unknown)}")
         policy = d.pop("policy", None)
         tenant = d.pop("tenant", None)
+        if not isinstance(d.get("id"), str) or not d.get("id"):
+            raise ConfigError("policy_invalid", "registration id must be a non-empty string")
         reg_id = d.pop("id")
         issuer = d.pop("issuer", CLAUDE_TAG_ISSUER if d.get("profile") == "claude_tag" else "")
         extra: dict[str, Any] = {
@@ -268,7 +271,7 @@ class Registration:
                 raise ConfigError("keys_missing", f"registration {rid}: the JWK Set has no usable key")
         if reg.jwks_uri is not None:
             try:
-                check_issuer_url(reg.jwks_uri, "jwks_uri")
+                check_issuer_url(reg.jwks_uri, "jwks_uri", allow_query=True)
             except ValueError as exc:
                 raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
         if reg.discovery not in (None, "openid", "oauth"):
@@ -294,6 +297,8 @@ class Registration:
             raise ConfigError("policy_invalid", f"registration {rid}: a tenant pin needs a claim and a non-empty value")
         if reg.aud_tenants is not None:
             object.__setattr__(reg, "aud_tenants", _str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
+            if not reg.aud_tenants:
+                raise ConfigError("policy_invalid", f"registration {rid}: aud_tenants must not be empty (omit it)")
         if reg.max_lifetime is not None and (
             isinstance(reg.max_lifetime, bool) or not isinstance(reg.max_lifetime, int) or reg.max_lifetime <= 0
         ):

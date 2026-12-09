@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 import weakref
@@ -38,22 +39,51 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect())
 
 
-def default_fetcher(url: str) -> HttpResponse:
-    """GET over https with no redirects, a 5 s timeout and a 1 MiB limit."""
-    if urlsplit(url).scheme != "https":
-        raise ValueError("only https URLs are fetched")
-    req = urllib.request.Request(  # noqa: S310 - https only, checked above
+def _fetch_blocking(url: str, deadline: float) -> HttpResponse:
+    req = urllib.request.Request(  # noqa: S310 - https only, checked by the caller
         url, headers={"Accept": "application/json", "User-Agent": "oauth-wag"}
     )
     try:
         with _opener.open(req, timeout=FETCH_TIMEOUT) as resp:
-            body = resp.read(MAX_DOCUMENT_BYTES + 1)
             status = resp.status
+            chunks: list[bytes] = []
+            size = 0
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("fetch deadline exceeded")
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_DOCUMENT_BYTES:
+                    raise ValueError("document too large")
+                chunks.append(chunk)
     except urllib.error.HTTPError as exc:
         return HttpResponse(exc.code, b"")
-    if len(body) > MAX_DOCUMENT_BYTES:
-        raise ValueError("document too large")
-    return HttpResponse(status, body)
+    return HttpResponse(status, b"".join(chunks))
+
+
+def default_fetcher(url: str) -> HttpResponse:
+    """GET over https: no redirects, 5 s overall deadline (DNS included), 1 MiB limit."""
+    if urlsplit(url).scheme != "https":
+        raise ValueError("only https URLs are fetched")
+    deadline = time.monotonic() + FETCH_TIMEOUT
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["result"] = _fetch_blocking(url, deadline)
+        except BaseException as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(target=work, name="oauth-wag-fetch", daemon=True)
+    worker.start()
+    worker.join(FETCH_TIMEOUT)
+    if worker.is_alive():
+        raise TimeoutError("key fetch took longer than 5 s")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]  # type: ignore[no-any-return]
 
 
 async def default_async_fetcher(url: str) -> HttpResponse:
@@ -62,12 +92,12 @@ async def default_async_fetcher(url: str) -> HttpResponse:
 
 
 def discovery_url(issuer: str, kind: str) -> str:
-    """OIDC: append to the issuer (one trailing slash removed). RFC 8414: insert before the path."""
+    """OIDC: append to the issuer; RFC 8414: insert before the path. One terminating '/' is removed."""
     if kind == "openid":
         base = issuer[:-1] if issuer.endswith("/") else issuer
         return base + "/.well-known/openid-configuration"
     parts = urlsplit(issuer)
-    path = "" if parts.path == "/" else parts.path
+    path = parts.path[:-1] if parts.path.endswith("/") else parts.path  # RFC 8414 3.1
     return urlunsplit((parts.scheme, parts.netloc, "/.well-known/oauth-authorization-server" + path, "", ""))
 
 
@@ -121,7 +151,7 @@ class KeySource:
             raise _Unavailable("discovery document issuer does not match the registration")
         uri = doc.get("jwks_uri")
         try:
-            check_issuer_url(uri, "jwks_uri")
+            check_issuer_url(uri, "jwks_uri", allow_query=True)
         except ValueError:
             raise _Unavailable("discovery document has no https jwks_uri") from None
         return str(uri)
@@ -183,9 +213,19 @@ class KeySource:
             return exc
         return None
 
+    def _fresh(self, kid: str | None, alg: str, now: float) -> list[PublicKey] | None:
+        """Fast path without waiting for an in-flight refresh: fresh keys that know this kid."""
+        if self._keys is None or self._stale(now):
+            return None
+        cands = self._select(kid, alg)
+        return None if cands is None else self._found(cands, kid)
+
     def keys_for(self, kid: str | None, alg: str, now: float, fetch: Fetcher) -> list[PublicKey]:
         if self._static:
             return self._found(self._select(kid, alg), kid)
+        fast = self._fresh(kid, alg, now)
+        if fast is not None:
+            return fast
         with self._lock:
             err: JoseError | None = None
             if self._stale(now) and self._may_attempt(now):
@@ -226,6 +266,9 @@ class KeySource:
     async def akeys_for(self, kid: str | None, alg: str, now: float, fetch: AsyncFetcher) -> list[PublicKey]:
         if self._static:
             return self._found(self._select(kid, alg), kid)
+        fast = self._fresh(kid, alg, now)
+        if fast is not None:
+            return fast
         async with self._loop_lock():
             err: JoseError | None = None
             if self._stale(now) and self._may_attempt(now):
