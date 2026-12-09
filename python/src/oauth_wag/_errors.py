@@ -40,7 +40,7 @@ REASONS: dict[str, tuple[str, Actor]] = {
 IDJAG_REASONS: dict[str, tuple[str, Actor]] = {
     **REASONS,
     "agent_not_allowed": ("access_denied", "administrator"),
-    "resource_missing": ("invalid_grant", "client"),
+    "resource_missing": ("invalid_grant", "platform"),
     "resource_not_allowed": ("invalid_grant", "administrator"),
     "scope_not_allowed": ("invalid_scope", "administrator"),
     "actor_token_unsupported": ("invalid_request", "client"),

@@ -487,20 +487,18 @@ def _claim_matches(value: Any, allowed: Iterable[str], present: bool) -> bool:
 
 
 def _split(scope: str | None) -> list[str]:
+    """Space-separated scope tokens, first occurrence kept, in linear time."""
     if not scope:
         return []
-    out: list[str] = []
-    for s in scope.split(" "):
-        if s and s not in out:
-            out.append(s)
-    return out
+    return list(dict.fromkeys(s for s in scope.split(" ") if s))
 
 
 def _grant_scope(request_scope: str | None, grant_scope: str | None, allowed: Any, default: str | None) -> str:
     req = _split(request_scope)
     asserted = _split(grant_scope)
     if req and asserted:
-        extra = [s for s in req if s not in asserted]
+        asserted_set = set(asserted)
+        extra = [s for s in req if s not in asserted_set]
         if extra:
             raise JoseError("scope_not_allowed", "requested scope exceeds the grant's scope")
     allowed_set = set(allowed or ())

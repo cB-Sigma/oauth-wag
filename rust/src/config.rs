@@ -228,34 +228,8 @@ impl Registration {
                 ))
             }
         };
-        // Key sources: record how many were given so "exactly one" can be checked in order.
-        let mut sources = Vec::new();
-        if let Some(j) = o.get("jwks") {
-            sources.push(KeySourceConfig::Jwks(j.clone()));
-        }
-        if let Some(u) = o.get("jwks_uri") {
-            sources.push(KeySourceConfig::JwksUri(
-                u.as_str().unwrap_or("").to_string(),
-            ));
-        }
-        let mut bad_discovery = false;
-        if let Some(d) = o.get("discovery") {
-            match d.as_str() {
-                Some("openid") => sources.push(KeySourceConfig::DiscoveryOpenid),
-                Some("oauth") => sources.push(KeySourceConfig::DiscoveryOauth),
-                // Counted as a key source so that keys_missing is reported in contract order.
-                _ => bad_discovery = true,
-            }
-        }
-        // A non-list is kept as an impossible algorithm so alg_forbidden is reported in order.
-        let algorithms = match o.get("algorithms") {
-            None => vec!["ES256".to_string()],
-            Some(Value::Array(a)) => a
-                .iter()
-                .map(|x| x.as_str().unwrap_or("").to_string())
-                .collect(),
-            Some(_) => vec![String::new()],
-        };
+        let (keys, n_sources) = keys_from_json(o);
+        let algorithms = algorithms_from_json(o.get("algorithms"), &["ES256"]);
         let reg = Registration {
             id: id.clone(),
             issuer: o
@@ -263,11 +237,7 @@ impl Registration {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            keys: if sources.len() == 1 && !bad_discovery {
-                sources.pop()
-            } else {
-                None
-            },
+            keys,
             tenant,
             aud_tenants: None,
             algorithms,
@@ -278,17 +248,7 @@ impl Registration {
             extra_typs: false,
         };
         let raw = RawExtras {
-            n_sources: if o.contains_key("jwks") as u8
-                + o.contains_key("jwks_uri") as u8
-                + o.contains_key("discovery") as u8
-                == 1
-            {
-                1
-            } else {
-                (o.contains_key("jwks") as u8
-                    + o.contains_key("jwks_uri") as u8
-                    + o.contains_key("discovery") as u8) as usize
-            },
+            n_sources,
             issuer_given: o.contains_key("issuer"),
             policy: o.get("policy").filter(|p| !p.is_null()).cloned(),
             aud_tenants: o.get("aud_tenants").cloned(),
@@ -371,31 +331,12 @@ impl Registration {
         }
         // keys_missing
         let n = if self.claude_tag { 1 } else { n_sources };
-        match (&self.keys, n) {
-            (Some(KeySourceConfig::Jwks(j)), 1) => match parse_jwks(j) {
-                Ok(keys) if !keys.is_empty() => {}
-                Ok(_) => return err(C::KeysMissing, "the JWK Set has no usable key".into()),
-                Err(e) => return err(C::KeysMissing, e),
-            },
-            (Some(KeySourceConfig::JwksUri(u)), 1) => {
-                if let Err(e) = check_issuer_url(u, false, true) {
-                    return err(C::KeysMissing, format!("jwks_uri: {e}"));
-                }
-            }
-            (Some(_), 1) => {}
-            _ => {
-                return err(
-                    C::KeysMissing,
-                    "set exactly one of jwks, jwks_uri, discovery".into(),
-                )
-            }
+        if let Err(e) = check_key_source(self.keys.as_ref(), n) {
+            return err(C::KeysMissing, e);
         }
         // alg_forbidden
-        if self.algorithms.is_empty() {
-            return err(C::AlgForbidden, "empty algorithm allow-list".into());
-        }
-        if let Some(a) = self.algorithms.iter().find(|a| !is_supported_alg(a)) {
-            return err(C::AlgForbidden, format!("algorithm {a:?} is not allowed"));
+        if let Err(e) = check_algorithms(&self.algorithms) {
+            return err(C::AlgForbidden, e);
         }
         // policy_missing / policy_invalid
         if let Some(r) = &raw {
@@ -451,6 +392,81 @@ impl Registration {
     }
 }
 
+/// `keys_missing`: exactly one key source (`n` given), and a usable one.
+pub(crate) fn check_key_source(keys: Option<&KeySourceConfig>, n: usize) -> Result<(), String> {
+    match (keys, n) {
+        (Some(KeySourceConfig::Jwks(j)), 1) => match parse_jwks(j) {
+            Ok(keys) if !keys.is_empty() => Ok(()),
+            Ok(_) => Err("the JWK Set has no usable key".into()),
+            Err(e) => Err(e),
+        },
+        (Some(KeySourceConfig::JwksUri(u)), 1) => {
+            check_issuer_url(u, false, true).map_err(|e| format!("jwks_uri: {e}"))
+        }
+        (Some(_), 1) => Ok(()),
+        _ => Err("set exactly one of jwks, jwks_uri, discovery".into()),
+    }
+}
+
+/// `alg_forbidden`: a non-empty list of supported algorithms.
+pub(crate) fn check_algorithms(algorithms: &[String]) -> Result<(), String> {
+    if algorithms.is_empty() {
+        return Err("empty algorithm allow-list".into());
+    }
+    match algorithms.iter().find(|a| !is_supported_alg(a)) {
+        Some(a) => Err(format!("algorithm {a:?} is not allowed")),
+        None => Ok(()),
+    }
+}
+
+/// Key sources of a JSON registration: the configured source when exactly one valid one is
+/// given, and how many were given (so `keys_missing` is reported in contract order).
+pub(crate) fn keys_from_json(
+    o: &serde_json::Map<String, Value>,
+) -> (Option<KeySourceConfig>, usize) {
+    let mut sources = Vec::new();
+    if let Some(j) = o.get("jwks") {
+        sources.push(KeySourceConfig::Jwks(j.clone()));
+    }
+    if let Some(u) = o.get("jwks_uri") {
+        sources.push(KeySourceConfig::JwksUri(
+            u.as_str().unwrap_or("").to_string(),
+        ));
+    }
+    let mut bad_discovery = false;
+    if let Some(d) = o.get("discovery") {
+        match d.as_str() {
+            Some("openid") => sources.push(KeySourceConfig::DiscoveryOpenid),
+            Some("oauth") => sources.push(KeySourceConfig::DiscoveryOauth),
+            // Counted as a key source so that keys_missing is reported in contract order.
+            _ => bad_discovery = true,
+        }
+    }
+    let n = ["jwks", "jwks_uri", "discovery"]
+        .iter()
+        .filter(|k| o.contains_key(**k))
+        .count();
+    let keys = if sources.len() == 1 && !bad_discovery {
+        sources.pop()
+    } else {
+        None
+    };
+    (keys, n)
+}
+
+/// Algorithms of a JSON registration; a non-list is kept as an impossible algorithm so
+/// `alg_forbidden` is reported in order.
+pub(crate) fn algorithms_from_json(v: Option<&Value>, default: &[&str]) -> Vec<String> {
+    match v {
+        None => default.iter().map(|s| s.to_string()).collect(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|x| x.as_str().unwrap_or("").to_string())
+            .collect(),
+        Some(_) => vec![String::new()],
+    }
+}
+
 struct RawExtras {
     n_sources: usize,
     issuer_given: bool,
@@ -459,7 +475,7 @@ struct RawExtras {
     max_lifetime: Option<Value>,
 }
 
-fn str_list(v: &Value, what: &str) -> Result<Vec<String>, ConfigError> {
+pub(crate) fn str_list(v: &Value, what: &str) -> Result<Vec<String>, ConfigError> {
     v.as_array()
         .and_then(|a| {
             a.iter()
@@ -607,7 +623,7 @@ pub(crate) fn check_issuer_url(
 }
 
 /// Length of a valid host at the start of `s` (0 if none), and the rest.
-fn host(s: &str) -> (usize, &str) {
+pub(crate) fn host(s: &str) -> (usize, &str) {
     let b = s.as_bytes();
     if b.first() == Some(&b'[') {
         let end = b.iter().position(|&c| c == b']');
@@ -662,7 +678,7 @@ fn pchar_run(s: &[u8], extra: &[u8]) -> usize {
 }
 
 /// `[ ":" port ] path [ query ]` must consume everything.
-fn tail(s: &str, allow_query: bool) -> bool {
+pub(crate) fn tail(s: &str, allow_query: bool) -> bool {
     let mut b = s.as_bytes();
     if b.first() == Some(&b':') {
         let digits = b[1..].iter().take_while(|c| c.is_ascii_digit()).count();
@@ -685,25 +701,33 @@ fn tail(s: &str, allow_query: bool) -> bool {
 }
 
 pub(crate) fn check_unambiguous(regs: &[Registration]) -> Result<(), ConfigError> {
-    for (i, a) in regs.iter().enumerate() {
-        for b in &regs[i + 1..] {
-            if a.id == b.id {
+    let entries: Vec<(&str, &str, Option<&TenantPin>)> = regs
+        .iter()
+        .map(|r| (r.id.as_str(), r.issuer.as_str(), r.tenant.as_ref()))
+        .collect();
+    check_unambiguous_pins(&entries)
+}
+
+/// `issuer_ambiguous`: duplicate ids, or two `(id, issuer, pin)` entries one grant could match.
+pub(crate) fn check_unambiguous_pins(
+    entries: &[(&str, &str, Option<&TenantPin>)],
+) -> Result<(), ConfigError> {
+    for (i, (a_id, a_iss, a_pin)) in entries.iter().enumerate() {
+        for (b_id, b_iss, b_pin) in &entries[i + 1..] {
+            if a_id == b_id {
                 return Err(ConfigError::new(
                     C::IssuerAmbiguous,
-                    format!("duplicate registration id {}", a.id),
+                    format!("duplicate registration id {a_id}"),
                 ));
             }
-            if a.issuer != b.issuer {
+            if a_iss != b_iss {
                 continue;
             }
-            let ok = matches!((&a.tenant, &b.tenant), (Some(x), Some(y)) if x.claim == y.claim && x.value != y.value);
+            let ok = matches!((a_pin, b_pin), (Some(x), Some(y)) if x.claim == y.claim && x.value != y.value);
             if !ok {
                 return Err(ConfigError::new(
                     C::IssuerAmbiguous,
-                    format!(
-                        "registrations {} and {} for {} could match the same grant",
-                        a.id, b.id, a.issuer
-                    ),
+                    format!("registrations {a_id} and {b_id} for {a_iss} could match the same grant"),
                 ));
             }
         }

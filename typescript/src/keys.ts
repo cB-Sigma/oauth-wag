@@ -11,6 +11,8 @@ export const FETCH_TIMEOUT_MS = 5000;
 export interface HttpResponse {
   status: number;
   body: Uint8Array | string;
+  /** Response headers, names in lower case (optional; CIMD reads `cache-control`). */
+  headers?: Readonly<Record<string, string>>;
 }
 
 export type Fetcher = (url: string) => Promise<HttpResponse>;
@@ -59,6 +61,9 @@ export function discoveryUrl(issuer: string, kind: "openid" | "oauth"): string {
 
 class Unavailable extends Error {}
 
+/** Where a key source reads keys from: the key fields of a registration. */
+export type KeySourceConfig = Pick<ResolvedRegistration, "issuer" | "jwks" | "jwks_uri" | "discovery">;
+
 function json(resp: HttpResponse, what: string): unknown {
   if (resp.status !== 200) throw new Unavailable(`${what} returned HTTP ${resp.status}`);
   const bytes = typeof resp.body === "string" ? new TextEncoder().encode(resp.body) : resp.body;
@@ -89,7 +94,7 @@ export class KeySource {
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
-    readonly reg: ResolvedRegistration,
+    readonly reg: KeySourceConfig,
     private readonly cacheTtl: number,
     private readonly refetchInterval: number,
   ) {

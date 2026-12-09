@@ -11,10 +11,10 @@ const UNAUTHORIZING_CLAIMS = new Set(["nickname"]);
 const CLAUDE_TAG_SUBJECT_PREFIX = (org: string) => `wimse://identity.anthropic.com/org/${org}/agent/`;
 
 const LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
-const HOST = `(?:${LABEL}(?:\\.${LABEL})*|\\[[0-9A-Fa-f:.]+\\])`;
+export const HOST = `(?:${LABEL}(?:\\.${LABEL})*|\\[[0-9A-Fa-f:.]+\\])`;
 const PORT = "(?::([0-9]{1,5}))?";
-const PCHAR = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
-const PATH = `(?:/${PCHAR}*)*`;
+export const PCHAR = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
+export const PATH = `(?:/${PCHAR}*)*`;
 const QUERY = `(?:\\?(?:${PCHAR}|[/?])*)?`;
 /** docs/design.md section 3 "URL grammar": identical in every oauth-wag language. */
 const HTTPS_URL = new RegExp(`^https://${HOST}${PORT}${PATH}$`);
@@ -108,9 +108,9 @@ const KNOWN_REG = new Set([
   "id", "issuer", "policy", "jwks", "jwks_uri", "discovery", "tenant", "aud_tenants", "algorithms", "max_lifetime", "profile",
 ]);
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function strList(v: unknown, what: string): string[] {
+export function strList(v: unknown, what: string): string[] {
   if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) {
     throw new ConfigError("policy_invalid", `${what} must be a list of strings`);
   }
@@ -234,38 +234,8 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
   } catch (e) {
     throw new ConfigError("issuer_invalid", `registration ${id}: ${(e as Error).message}`);
   }
-  // keys_missing
-  const sources = [r.jwks !== undefined, r.jwks_uri !== undefined, r.discovery !== undefined].filter(Boolean).length;
-  if (sources !== 1) throw new ConfigError("keys_missing", `registration ${id}: set exactly one of jwks, jwks_uri, discovery`);
-  if (r.jwks !== undefined) {
-    if (!isObj(r.jwks) || !Array.isArray(r.jwks.keys)) throw new ConfigError("keys_missing", `registration ${id}: jwks is not a JWK Set`);
-    const usable = r.jwks.keys.filter((k) => {
-      try {
-        jwkShape(k);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    if (usable.length === 0) throw new ConfigError("keys_missing", `registration ${id}: the JWK Set has no usable key`);
-  }
-  if (r.jwks_uri !== undefined) {
-    try {
-      checkIssuerUrl(r.jwks_uri, "jwks_uri", false, true);
-    } catch (e) {
-      throw new ConfigError("keys_missing", `registration ${id}: ${(e as Error).message}`);
-    }
-  }
-  if (r.discovery !== undefined && r.discovery !== "openid" && r.discovery !== "oauth") {
-    throw new ConfigError("keys_missing", `registration ${id}: discovery must be "openid" or "oauth"`);
-  }
-  // alg_forbidden
-  if (!Array.isArray(r.algorithms) || r.algorithms.length === 0) {
-    throw new ConfigError("alg_forbidden", `registration ${id}: algorithms must be a non-empty list`);
-  }
-  for (const a of r.algorithms) {
-    if (!isSupportedAlg(a)) throw new ConfigError("alg_forbidden", `registration ${id}: algorithm ${String(a)} is not allowed`);
-  }
+  checkKeySource(id, r.jwks, r.jwks_uri, r.discovery); // keys_missing
+  checkAlgorithms(id, r.algorithms); // alg_forbidden
   // policy_missing
   if (r.policy === undefined || r.policy === null) throw new ConfigError("policy_missing", `registration ${id}: a policy is required`);
   // policy_invalid
@@ -294,6 +264,44 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
     );
   }
   return r;
+}
+
+/** Exactly one usable key source (`keys_missing`). Shared by WAG and ID-JAG registrations. */
+export function checkKeySource(id: string, jwks: unknown, jwksUri: unknown, discovery: unknown): void {
+  const sources = [jwks !== undefined, jwksUri !== undefined, discovery !== undefined].filter(Boolean).length;
+  if (sources !== 1) throw new ConfigError("keys_missing", `registration ${id}: set exactly one of jwks, jwks_uri, discovery`);
+  if (jwks !== undefined) {
+    if (!isObj(jwks) || !Array.isArray(jwks.keys)) throw new ConfigError("keys_missing", `registration ${id}: jwks is not a JWK Set`);
+    const usable = (jwks.keys as unknown[]).filter((k) => {
+      try {
+        jwkShape(k);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (usable.length === 0) throw new ConfigError("keys_missing", `registration ${id}: the JWK Set has no usable key`);
+  }
+  if (jwksUri !== undefined) {
+    try {
+      checkIssuerUrl(jwksUri, "jwks_uri", false, true);
+    } catch (e) {
+      throw new ConfigError("keys_missing", `registration ${id}: ${(e as Error).message}`);
+    }
+  }
+  if (discovery !== undefined && discovery !== "openid" && discovery !== "oauth") {
+    throw new ConfigError("keys_missing", `registration ${id}: discovery must be "openid" or "oauth"`);
+  }
+}
+
+/** A non-empty list of supported algorithms (`alg_forbidden`). */
+export function checkAlgorithms(id: string, algorithms: unknown): asserts algorithms is readonly Alg[] {
+  if (!Array.isArray(algorithms) || algorithms.length === 0) {
+    throw new ConfigError("alg_forbidden", `registration ${id}: algorithms must be a non-empty list`);
+  }
+  for (const a of algorithms) {
+    if (!isSupportedAlg(a)) throw new ConfigError("alg_forbidden", `registration ${id}: algorithm ${String(a)} is not allowed`);
+  }
 }
 
 export function checkUnambiguous(regs: readonly ResolvedRegistration[]): void {

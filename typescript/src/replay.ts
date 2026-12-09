@@ -18,8 +18,13 @@ export async function replayKey(
   tenantValue: string | null,
   jti: string,
 ): Promise<string> {
+  return "oauth-wag:jti:" + (await netstringDigest(issuer, tenantClaim, tenantValue, jti));
+}
+
+/** hex(SHA-256) over the netstrings of the parts' UTF-8 bytes, "~" for null. */
+export async function netstringDigest(...items: (string | null)[]): Promise<string> {
   const parts: Uint8Array[] = [];
-  for (const p of [issuer, tenantClaim, tenantValue, jti]) {
+  for (const p of items) {
     if (p === null) parts.push(utf8.encode("~"));
     else {
       const b = utf8.encode(p);
@@ -33,7 +38,7 @@ export async function replayKey(
     off += b.length;
   }
   const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", all as BufferSource));
-  return "oauth-wag:jti:" + Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** In-process store; correct only when one process verifies grants. Refuses (throws) when full. */

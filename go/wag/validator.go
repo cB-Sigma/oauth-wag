@@ -22,6 +22,8 @@ import (
 	"unicode/utf8"
 
 	jose "github.com/go-jose/go-jose/v4"
+
+	"github.com/cB-Sigma/oauth-wag/go/wag/keys"
 )
 
 // Input bounds.
@@ -315,9 +317,17 @@ type header struct {
 // size, three strict base64url segments, I-JSON header and payload objects,
 // and no header key material or b64.
 func decode(compact string) (header, claimSet, error) {
-	var h header
-	mal := func(desc string, err error) (header, claimSet, error) {
-		return h, claimSet{}, platformErr(ReasonMalformed, desc, err)
+	hs, claims, err := decodeParts(compact)
+	if err != nil {
+		return header{}, claimSet{}, err
+	}
+	return headerOf(hs), claims, nil
+}
+
+// decodeParts checks step 1 and returns the header and claims objects.
+func decodeParts(compact string) (claimSet, claimSet, error) {
+	mal := func(desc string, err error) (claimSet, claimSet, error) {
+		return claimSet{}, claimSet{}, platformErr(ReasonMalformed, desc, err)
 	}
 	if len(compact) == 0 {
 		return mal("assertion is empty", nil)
@@ -365,7 +375,12 @@ func decode(compact string) (header, claimSet, error) {
 			return mal("assertion header carries "+p+", which is not accepted", nil)
 		}
 	}
+	return hs, claims, nil
+}
 
+// headerOf extracts the header parameters the checks use.
+func headerOf(hs claimSet) header {
+	var h header
 	// typ (step 2): absent, or a string normalising to oauth-wag+jwt or jwt.
 	if raw, present := hs.raw["typ"]; !present {
 		h.typOK, h.typLoose = true, true
@@ -387,7 +402,7 @@ func decode(compact string) (header, claimSet, error) {
 		}
 	}
 	_, h.crit = hs.raw["crit"]
-	return h, claims, nil
+	return h
 }
 
 // normTyp lower-cases ASCII letters and strips one "application/" prefix;
@@ -443,12 +458,17 @@ func (v *Validator) match(iss string, c claimSet) (*Registration, error) {
 }
 
 func (v *Validator) verify(ctx context.Context, reg *Registration, input, sig []byte, h header) error {
+	return selectAndVerify(ctx, reg.Keys, input, sig, h)
+}
+
+// selectAndVerify runs steps 8-9: key selection among src's keys, then the signature.
+func selectAndVerify(ctx context.Context, src keys.Source, input, sig []byte, h header) error {
 	if h.kidSet && !h.kidOK {
 		return platformErr(ReasonKeyNotFound, "assertion kid must be a non-empty string", nil)
 	}
-	ks, err := reg.Keys.Keys(ctx, h.kid)
+	ks, err := src.Keys(ctx, h.kid)
 	if err != nil {
-		return unavailableErr(ReasonKeysUnavailable, "the workload identity provider's keys could not be obtained; retry later", err)
+		return unavailableErr(ReasonKeysUnavailable, "the issuer's keys could not be obtained; retry later", err)
 	}
 	var candidates []jose.JSONWebKey
 	for _, k := range ks {
