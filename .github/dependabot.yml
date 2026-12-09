@@ -23,3 +23,7 @@ updates:
     directory: /rust
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /docs
+    schedule:
+      interval: weekly

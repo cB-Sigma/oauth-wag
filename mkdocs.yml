@@ -1,0 +1,88 @@
+site_name: oauth-wag
+site_description: Verify and sign Workload Authorization Grants (WAG), the OAuth jwt-bearer profile that gives each AI agent its own short-lived identity. Python, TypeScript, Rust and Go.
+site_url: https://cb-sigma.github.io/oauth-wag/
+repo_url: https://github.com/cB-Sigma/oauth-wag
+repo_name: cB-Sigma/oauth-wag
+edit_uri: edit/main/docs/
+copyright: oauth-wag is licensed under the Apache License 2.0.
+
+docs_dir: docs
+exclude_docs: |
+  requirements.txt
+
+theme:
+  name: material
+  features:
+    - content.action.edit
+    - content.code.copy
+    - content.tabs.link
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - search.suggest
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil
+
+plugins:
+  - search
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: index.md
+  - Concepts: concepts.md
+  - Quick starts:
+      - quickstart/index.md
+      - Python: quickstart/python.md
+      - TypeScript / JavaScript: quickstart/typescript.md
+      - Rust: quickstart/rust.md
+      - Go: quickstart/go.md
+  - Guides:
+      - Accept Claude agents (Anthropic): guides/anthropic.md
+      - MCP servers: guides/mcp.md
+      - Issue grants (Workload Identity Provider): guides/issuing.md
+      - Errors and troubleshooting: guides/errors.md
+  - Reference:
+      - Behaviour contract (design): design.md
+      - Test vectors: vectors.md
+      - Security: security.md
