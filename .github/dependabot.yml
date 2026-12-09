@@ -27,3 +27,7 @@ updates:
     directory: /docs
     schedule:
       interval: weekly
+  - package-ecosystem: gomod
+    directory: /go
+    schedule:
+      interval: weekly

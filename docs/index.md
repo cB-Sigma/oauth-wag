@@ -28,7 +28,7 @@ extension builds on it.
 | Python | [`oauth-wag`](https://pypi.org/project/oauth-wag/) | `pip install oauth-wag` |
 | TypeScript / JavaScript | [`oauth-wag`](https://www.npmjs.com/package/oauth-wag) | `npm install oauth-wag` |
 | Rust | [`oauth-wag`](https://crates.io/crates/oauth-wag) | `cargo add oauth-wag` |
-| Go | `github.com/cB-Sigma/oauth-wag/go` | planned |
+| Go | `github.com/cB-Sigma/oauth-wag/go` | `go get github.com/cB-Sigma/oauth-wag/go` |
 
 ## What you get
 
