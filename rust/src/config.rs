@@ -238,30 +238,23 @@ impl Registration {
                 u.as_str().unwrap_or("").to_string(),
             ));
         }
+        let mut bad_discovery = false;
         if let Some(d) = o.get("discovery") {
-            sources.push(match d.as_str() {
-                Some("openid") => KeySourceConfig::DiscoveryOpenid,
-                Some("oauth") => KeySourceConfig::DiscoveryOauth,
-                _ => {
-                    return Err(ConfigError::new(
-                        C::KeysMissing,
-                        format!("registration {id}: bad discovery value"),
-                    ))
-                }
-            });
+            match d.as_str() {
+                Some("openid") => sources.push(KeySourceConfig::DiscoveryOpenid),
+                Some("oauth") => sources.push(KeySourceConfig::DiscoveryOauth),
+                // Counted as a key source so that keys_missing is reported in contract order.
+                _ => bad_discovery = true,
+            }
         }
+        // A non-list is kept as an impossible algorithm so alg_forbidden is reported in order.
         let algorithms = match o.get("algorithms") {
             None => vec!["ES256".to_string()],
             Some(Value::Array(a)) => a
                 .iter()
                 .map(|x| x.as_str().unwrap_or("").to_string())
                 .collect(),
-            Some(_) => {
-                return Err(ConfigError::new(
-                    C::AlgForbidden,
-                    format!("registration {id}: algorithms must be a list"),
-                ))
-            }
+            Some(_) => vec![String::new()],
         };
         let reg = Registration {
             id: id.clone(),
@@ -270,7 +263,7 @@ impl Registration {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string(),
-            keys: if sources.len() == 1 {
+            keys: if sources.len() == 1 && !bad_discovery {
                 sources.pop()
             } else {
                 None
@@ -414,8 +407,8 @@ impl Registration {
                 self.aud_tenants = Some(str_list(at, "aud_tenants")?);
             }
             if let Some(ml) = &r.max_lifetime {
-                match ml.as_i64() {
-                    Some(v) if v > 0 && ml.is_i64() => self.max_lifetime = Some(v),
+                match crate::verify::json_int(ml) {
+                    Some(v) if v > 0 => self.max_lifetime = Some(v),
                     _ => {
                         return err(
                             C::PolicyInvalid,

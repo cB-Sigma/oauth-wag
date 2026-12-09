@@ -129,7 +129,7 @@ impl VerifierConfig {
         let int = |k: &str, d: i64| -> Result<i64, ConfigError> {
             match v.get(k) {
                 None => Ok(d),
-                Some(x) => x.as_i64().ok_or_else(|| {
+                Some(x) => json_int(x).ok_or_else(|| {
                     ConfigError::new(C::VerifierInvalid, format!("{k} must be an integer"))
                 }),
             }
@@ -257,6 +257,15 @@ fn default_fetcher() -> Arc<dyn Fetcher> {
 #[cfg(not(feature = "reqwest"))]
 fn default_fetcher() -> Arc<dyn Fetcher> {
     Arc::new(NoFetcher)
+}
+
+/// An integer setting: JSON integers and integral floats (30 and 30.0 are the same JSON number).
+pub(crate) fn json_int(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15)
+            .map(|f| f as i64)
+    })
 }
 
 fn fail<T>(reason: Reason, detail: impl Into<String>) -> Result<T, WagError> {

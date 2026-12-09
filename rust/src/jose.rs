@@ -196,6 +196,9 @@ impl PublicKey {
                         return Err("RSA keys must be at least 2048 bits".into());
                     }
                     let e = strip(member(j, "e", None)?);
+                    if e.last().is_none_or(|b| b & 1 == 0) || (e.len() == 1 && e[0] < 3) {
+                        return Err("RSA exponent must be odd and at least 3".into());
+                    }
                     (KeyMaterial::Rsa { n, e }, &["RS256", "PS256"])
                 }
                 _ => return Err("unsupported kty".into()),
