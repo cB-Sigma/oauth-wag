@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from oauth_wag import ConfigError, HttpResponse, WagError, error_response
-from oauth_wag.cimd import CimdSettings, FetchRefused, Resolver, SafeFetcher
+from oauth_wag.cimd import CimdSettings, ClientMetadata, FetchRefused, Resolver, SafeFetcher
 
 CLIENT = "https://app.example.com/oauth/client.json"
 SETTINGS = CimdSettings(issuer="https://as.example.com", token_endpoint="https://as.example.com/token")
@@ -76,10 +76,10 @@ def test_resolver_never_caches_errors() -> None:
     with pytest.raises(WagError) as e1:
         r.resolve(CLIENT, now=0)
     assert e1.value.reason == "client_metadata_invalid"
-    with pytest.raises(WagError) as e2:
-        r.resolve(CLIENT, now=1)
+    with pytest.raises(WagError) as e2:  # min_fetch_interval (10 s) later
+        r.resolve(CLIENT, now=10)
     assert e2.value.reason == "client_id_mismatch"
-    assert r.resolve(CLIENT, now=2).client_id == CLIENT
+    assert r.resolve(CLIENT, now=20).client_id == CLIENT
     assert f.calls == 3
 
 
@@ -114,7 +114,7 @@ def test_resolver_terminal_failure_drops_the_cached_document() -> None:
     with pytest.raises(WagError):
         r.resolve(CLIENT, now=300)
     with pytest.raises(WagError) as info:  # nothing stale left to serve
-        r.resolve(CLIENT, now=301)
+        r.resolve(CLIENT, now=310)
     assert info.value.reason == "client_metadata_unavailable"
 
 
@@ -142,6 +142,164 @@ def test_resolver_async() -> None:
     assert asyncio.run(r.aresolve(CLIENT, now=0)).client_id == CLIENT
     assert asyncio.run(r.aresolve(CLIENT, now=400)).client_id == CLIENT
     assert f.calls == 2
+
+
+class Clock:
+    def __init__(self, t: float = 0.0) -> None:
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class Counting:
+    """A fetcher that counts calls and holds each fetch open for ``hold`` seconds."""
+
+    def __init__(self, outcome: Any, hold: float = 0.2) -> None:
+        self.outcome, self.hold, self.calls = outcome, hold, 0
+        self._lock = threading.Lock()
+
+    def __call__(self, url: str) -> HttpResponse:
+        with self._lock:
+            self.calls += 1
+        time.sleep(self.hold)
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome  # type: ignore[no-any-return]
+
+    async def fetch_async(self, url: str) -> HttpResponse:
+        with self._lock:
+            self.calls += 1
+        await asyncio.sleep(self.hold)
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome  # type: ignore[no-any-return]
+
+
+def _resolve_concurrently(r: Resolver, n: int) -> list[Any]:
+    barrier = threading.Barrier(n)
+    results: list[Any] = [None] * n
+
+    def run(i: int) -> None:
+        barrier.wait()
+        try:
+            results[i] = r.resolve(CLIENT)
+        except WagError as exc:
+            results[i] = exc
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    return results
+
+
+@pytest.mark.parametrize("outcome", [ok(), ConnectionError("down"), HttpResponse(404, b"")])
+def test_resolver_single_flight_sync(outcome: Any) -> None:
+    f = Counting(outcome)
+    r = Resolver(SETTINGS, fetcher=f, clock=Clock(1000))
+    results = _resolve_concurrently(r, 50)
+    assert f.calls == 1
+    if isinstance(outcome, HttpResponse) and outcome.status == 200:
+        assert all(m.client_id == CLIENT for m in results)
+    else:
+        assert len({(e.reason, e.detail) for e in results}) == 1
+
+
+@pytest.mark.parametrize("outcome", [ok(), ConnectionError("down")])
+def test_resolver_single_flight_async(outcome: Any) -> None:
+    f = Counting(outcome, hold=0.05)
+    r = Resolver(SETTINGS, fetcher=f, async_fetcher=f.fetch_async, clock=Clock(1000))
+
+    async def run() -> list[Any]:
+        return await asyncio.gather(*(r.aresolve(CLIENT) for _ in range(50)), return_exceptions=True)
+
+    results = asyncio.run(run())
+    assert f.calls == 1
+    if isinstance(outcome, HttpResponse):
+        assert all(isinstance(m, ClientMetadata) for m in results)
+    else:
+        assert all(isinstance(e, WagError) and e.reason == "client_metadata_unavailable" for e in results)
+
+
+def test_resolver_single_flight_across_sync_and_async() -> None:
+    f = Counting(ok(), hold=0.3)
+    r = Resolver(SETTINGS, fetcher=f, clock=Clock(1000))  # aresolve runs the sync fetcher in a thread
+    box: list[Any] = []
+    t = threading.Thread(target=lambda: box.append(r.resolve(CLIENT)))
+    t.start()
+    time.sleep(0.1)
+
+    async def run() -> list[Any]:
+        return await asyncio.gather(*(r.aresolve(CLIENT) for _ in range(10)))
+
+    assert all(m.client_id == CLIENT for m in asyncio.run(run()))
+    t.join(5)
+    assert box[0].client_id == CLIENT and f.calls == 1
+
+
+@pytest.mark.parametrize(
+    "outcome, reason",
+    [
+        (ConnectionError("down"), "client_metadata_unavailable"),
+        (HttpResponse(503, b""), "client_metadata_unavailable"),
+        (HttpResponse(404, b""), "client_metadata_invalid"),
+        (ok(doc(client_id="https://other.example/c")), "client_id_mismatch"),
+    ],
+)
+def test_resolver_rate_limits_fetches_after_a_failure(outcome: Any, reason: str) -> None:
+    clock = Clock(1000)
+    f = Counting(outcome, hold=0)
+    r = Resolver(SETTINGS, fetcher=f, clock=clock)
+    with pytest.raises(WagError) as first:
+        r.resolve(CLIENT)
+    assert (first.value.reason, f.calls) == (reason, 1)
+    for t in (1000, 1001, 1005, 1009.9):
+        clock.t = t
+        with pytest.raises(WagError) as again:
+            r.resolve(CLIENT)
+        assert (again.value.reason, again.value.detail) == (first.value.reason, first.value.detail)
+        assert again.value.status_code == first.value.status_code
+        assert f.calls == 1  # no new fetch inside min_fetch_interval
+    clock.t = 1010
+    with pytest.raises(WagError):
+        r.resolve(CLIENT)
+    assert f.calls == 2
+    f.outcome = ok()
+    clock.t = 1019
+    with pytest.raises(WagError):
+        asyncio.run(r.aresolve(CLIENT))
+    assert f.calls == 2
+    clock.t = 1020
+    assert r.resolve(CLIENT).client_id == CLIENT
+    assert f.calls == 3
+
+
+def test_resolver_rate_limit_keeps_serving_stale_after_transient_failure() -> None:
+    clock = Clock(0)
+    f = Counting(ok(), hold=0)
+    r = Resolver(SETTINGS, fetcher=f, clock=clock)
+    r.resolve(CLIENT)
+    f.outcome = ConnectionError("down")
+    clock.t = 300
+    assert r.resolve(CLIENT).client_id == CLIENT  # stale, refresh failed
+    clock.t = 305
+    assert r.resolve(CLIENT).client_id == CLIENT
+    assert f.calls == 2
+    clock.t = 310
+    assert r.resolve(CLIENT).client_id == CLIENT
+    assert f.calls == 3
+
+
+def test_resolver_min_fetch_interval_zero_disables_rate_limiting() -> None:
+    s = CimdSettings(issuer="https://as.example.com", min_fetch_interval=0)
+    f = Counting(ConnectionError("down"), hold=0)
+    r = Resolver(s, fetcher=f, clock=Clock(0))
+    for _ in range(3):
+        with pytest.raises(WagError):
+            r.resolve(CLIENT)
+    assert f.calls == 3
 
 
 # --------------------------------------------------------------------------- SafeFetcher: refusals
@@ -191,6 +349,22 @@ def test_fetcher_refuses_http_to_non_loopback_even_with_allow_loopback() -> None
         SafeFetcher(allow_loopback=True, resolve=resolver_for({"app.example.com": ["127.0.0.1"]}))(
             "http://app.example.com/c"
         )
+
+
+@pytest.mark.parametrize(
+    "host, addresses",
+    [
+        ("localhost", ["127.0.0.1", "93.184.215.14"]),
+        ("localhost", ["2606:4700::1"]),
+        ("app.localhost", ["93.184.215.14"]),
+    ],
+)
+def test_fetcher_localhost_must_resolve_only_to_loopback(host: str, addresses: list[str]) -> None:
+    calls: list[str] = []
+    f = SafeFetcher(allow_loopback=True, resolve=resolver_for({host: addresses}, calls))
+    with pytest.raises(FetchRefused):
+        f(f"http://{host}/c")
+    assert calls == [host]
 
 
 def test_resolver_maps_ssrf_refusal_to_metadata_invalid() -> None:
@@ -374,6 +548,142 @@ def test_fetcher_tls_pins_address_and_verifies_the_hostname(
             f(url)
 
 
+# --------------------------------------------------------------------------- SafeFetcher: hard deadline
+
+
+class DripServer:
+    """A raw 127.0.0.1 server that answers slowly: one byte every ``every`` seconds, forever.
+
+    ``closed`` is set when the client side of the connection is gone (EOF or reset).
+    """
+
+    def __init__(self, prefix: bytes, drip: bytes = b"a", every: float = 0.4) -> None:
+        self.prefix, self.drip, self.every = prefix, drip, every
+        self.closed = threading.Event()
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        conn, _ = self.listener.accept()
+        with conn:
+            conn.settimeout(self.every)
+            request = b""
+            while b"\r\n\r\n" not in request:
+                request += conn.recv(4096)
+            conn.sendall(self.prefix)
+            for _ in range(200):
+                try:
+                    if conn.recv(1) == b"":  # FIN: the client closed the socket
+                        break
+                except TimeoutError:
+                    try:
+                        conn.sendall(self.drip)
+                    except OSError:
+                        break
+                    continue
+                except OSError:
+                    break
+            self.closed.set()
+
+    def close(self) -> None:
+        self.listener.close()
+
+
+def _fetch_threads() -> set[threading.Thread]:
+    return {t for t in threading.enumerate() if t.name == "oauth-wag-fetch"}
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        b"HTTP/1.1 200 OK\r\nX-Drip: ",  # headers dripped
+        b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n",  # body dripped
+        b"HTTP/1.1 2",  # status line dripped
+    ],
+    ids=["headers", "body", "status"],
+)
+def test_fetcher_deadline_is_hard_against_a_drip_server(prefix: bytes) -> None:
+    srv = DripServer(prefix)
+    before = _fetch_threads()
+    try:
+        f = loopback_fetcher(timeout=1.0)
+        start = time.monotonic()
+        with pytest.raises(TimeoutError):
+            f(f"http://localhost:{srv.port}/c")
+        took = time.monotonic() - start
+        assert took < 1.5
+        # the worker thread and its socket are gone shortly after the deadline
+        assert srv.closed.wait(1.0), "the fetch socket is still open after the deadline"
+        stop = time.monotonic() + 1.0
+        while _fetch_threads() - before and time.monotonic() < stop:
+            time.sleep(0.02)
+        assert not (_fetch_threads() - before), "the fetch worker thread outlived the deadline"
+    finally:
+        srv.close()
+
+
+def test_resolver_deadline_is_transient() -> None:
+    srv = DripServer(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+    try:
+        client_id = f"http://localhost:{srv.port}/client.json"
+        s = CimdSettings(issuer="https://as.example.com", allow_loopback=True, fetch_timeout=0.5)
+        r = Resolver(s, fetcher=loopback_fetcher(timeout=s.fetch_timeout))
+        with pytest.raises(WagError) as info:
+            r.resolve(client_id, now=0)
+        assert info.value.reason == "client_metadata_unavailable"
+        assert srv.closed.wait(1.0)
+    finally:
+        srv.close()
+
+
+class OneShotServer:
+    """A raw 127.0.0.1 server that sends ``response`` (or nothing) to one request, then closes."""
+
+    def __init__(self, response: bytes) -> None:
+        self.response = response
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        conn, _ = self.listener.accept()
+        with conn:
+            conn.settimeout(2)
+            request = b""
+            while b"\r\n\r\n" not in request:
+                request += conn.recv(4096)
+            conn.sendall(self.response)
+
+    def close(self) -> None:
+        self.listener.close()
+
+
+@pytest.mark.parametrize(
+    "response, reason",
+    [
+        (b"garbage\r\n\r\n", "client_metadata_invalid"),  # BadStatusLine
+        (b"HTTP/1.1 200 OK\r\nX: " + b"a" * 70000 + b"\r\n\r\n", "client_metadata_invalid"),  # LineTooLong
+        (b"HTTP/1.1 200 OK\r\n" + b"X: a\r\n" * 120 + b"\r\n", "client_metadata_invalid"),  # too many headers
+        (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n", "client_metadata_invalid"),
+        (b"", "client_metadata_unavailable"),  # closed without a response: a connection error
+    ],
+    ids=["bad-status", "line-too-long", "too-many-headers", "bad-chunk", "no-response"],
+)
+def test_malformed_http_is_terminal(response: bytes, reason: str) -> None:
+    srv = OneShotServer(response)
+    try:
+        client_id = f"http://localhost:{srv.port}/client.json"
+        s = CimdSettings(issuer="https://as.example.com", allow_loopback=True)
+        r = Resolver(s, fetcher=loopback_fetcher(timeout=2.0))
+        with pytest.raises(WagError) as info:
+            r.resolve(client_id, now=0)
+        assert info.value.reason == reason
+    finally:
+        srv.close()
+
+
 def test_is_special_use_rejects_non_addresses() -> None:
     from oauth_wag.cimd import is_special_use
 
@@ -395,6 +705,8 @@ def test_is_special_use_rejects_non_addresses() -> None:
         ({"auth_methods": []}, "verifier_invalid"),
         ({"allow_query": "yes"}, "verifier_invalid"),
         ({"min_cache_ttl": 100000}, "verifier_invalid"),
+        ({"min_fetch_interval": -1}, "verifier_invalid"),
+        ({"min_fetch_interval": "10"}, "verifier_invalid"),
         ({"allowed_hosts": ["exa mple.com"]}, "verifier_invalid"),
         ({"issuer": "http://as.example.com"}, "issuer_invalid"),
     ],

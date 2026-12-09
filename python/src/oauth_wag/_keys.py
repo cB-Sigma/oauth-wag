@@ -90,8 +90,14 @@ def default_fetcher(url: str) -> HttpResponse:
 _T = TypeVar("_T")
 
 
-def run_with_deadline(work: Callable[[], _T], timeout: float, what: str) -> _T:
-    """Run blocking ``work`` (DNS included) in a daemon thread; TimeoutError after ``timeout`` seconds."""
+def run_with_deadline(
+    work: Callable[[], _T], timeout: float, what: str, on_timeout: Callable[[], None] | None = None
+) -> _T:
+    """Run blocking ``work`` (DNS included) in a daemon thread; TimeoutError after ``timeout`` seconds.
+
+    ``on_timeout`` runs (on the waiting side) when the deadline passes, before the
+    TimeoutError is raised: use it to close the worker's socket so the thread ends.
+    """
     box: dict[str, Any] = {}
 
     def run() -> None:
@@ -104,6 +110,8 @@ def run_with_deadline(work: Callable[[], _T], timeout: float, what: str) -> _T:
     worker.start()
     worker.join(timeout)
     if worker.is_alive():
+        if on_timeout is not None:
+            on_timeout()
         raise TimeoutError(f"{what} took longer than {timeout:g} s")
     if "error" in box:
         raise box["error"]

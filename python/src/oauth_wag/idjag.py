@@ -693,14 +693,16 @@ def _grant_scope(
     asserted = _split(grant_scope)
     if req:
         # Unlike WAG: without a scope claim the IdP authorized nothing beyond default_scope.
-        authorized = asserted or _split(default)
+        authorized = set(asserted or _split(default))
         if any(s not in authorized for s in req):
             raise _refuse("scope_not_allowed", "requested scope exceeds the grant's scope")
-        if allowed is not None and any(s not in allowed for s in req):
+        allowed_set = None if allowed is None else set(allowed)
+        if allowed_set is not None and any(s not in allowed_set for s in req):
             raise _refuse("scope_not_allowed", "a requested scope is not allowed here")
         return " ".join(req)
     if asserted:
-        granted = [s for s in asserted if allowed is None or s in allowed]
+        allowed_set = None if allowed is None else set(allowed)
+        granted = [s for s in asserted if allowed_set is None or s in allowed_set]
         if not granted:
             raise _refuse("scope_not_allowed", "none of the grant's scopes is allowed here", error="access_denied")
         return " ".join(granted)

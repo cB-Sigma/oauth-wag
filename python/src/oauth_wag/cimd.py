@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import http.client
+import io
 import ipaddress
 import math
 import re
@@ -94,6 +95,7 @@ class CimdSettings:
     fetch_timeout: float = 5.0
     min_cache_ttl: int = 300
     max_cache_ttl: int = 86400
+    min_fetch_interval: float = 10
     clock_skew: int = 30
     max_assertion_lifetime: int = 300
     allow_loopback: bool = False
@@ -146,6 +148,9 @@ class CimdSettings:
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
+        mfi = self.min_fetch_interval
+        if isinstance(mfi, bool) or not isinstance(mfi, (int, float)) or not (0 <= mfi <= 86400):
+            raise ConfigError("verifier_invalid", "min_fetch_interval must be a number of seconds in [0, 86400]")
         if self.min_cache_ttl > self.max_cache_ttl:
             raise ConfigError("verifier_invalid", "min_cache_ttl must not exceed max_cache_ttl")
         skew = self.clock_skew
@@ -195,8 +200,8 @@ _V4 = [
     "240.0.0.0/4",
 ]
 _V6 = [
-    "::/128",
-    "::1/128",
+    "::/96",  # unspecified, loopback and the deprecated IPv4-compatible ::a.b.c.d
+    "::ffff:0:0:0/96",
     "64:ff9b::/96",
     "64:ff9b:1::/48",
     "100::/64",
@@ -207,6 +212,7 @@ _V6 = [
     "5f00::/16",
     "fc00::/7",
     "fe80::/10",
+    "fec0::/10",
     "ff00::/8",
 ]
 _SPECIAL_V4 = tuple(ipaddress.IPv4Network(n) for n in _V4)
@@ -301,7 +307,7 @@ def check_client_id(url: str, settings: CimdSettings) -> None:
         raise _refuse(invalid, "client_id host is localhost or a special-use address")
     if settings.allowed_hosts is not None and not any(_host_allowed(host, p) for p in settings.allowed_hosts):
         raise _refuse("client_host_not_allowed", "this client_id host is not allowed here")
-    if url == settings.issuer or url in settings.trusted_identifiers:
+    if url in (settings.issuer, settings.token_endpoint) or url in settings.trusted_identifiers:
         raise _refuse("client_id_confusable", "client_id equals an identifier this server trusts")
 
 
@@ -343,7 +349,24 @@ class ClientMetadata:
         return cls(**args)
 
 
-_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
+_SCHEME = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):")
+_HTTPS_REDIRECT = re.compile(r"https://[^/?#]+(?:[/?].*)?", re.IGNORECASE | re.DOTALL)
+_HTTP_LOOPBACK_REDIRECT = re.compile(
+    r"http://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:[/?].*)?", re.IGNORECASE | re.DOTALL
+)
+
+
+def _redirect_uri_ok(uri: str) -> bool:
+    """Section 6 step 8: https; http on localhost/127.0.0.1/[::1]; or a private-use scheme with a dot."""
+    m = _SCHEME.match(uri)
+    if m is None or "#" in uri or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in uri):
+        return False
+    scheme = m.group(1).lower()
+    if scheme == "https":
+        return _HTTPS_REDIRECT.fullmatch(uri) is not None
+    if scheme == "http":
+        return _HTTP_LOOPBACK_REDIRECT.fullmatch(uri) is not None
+    return "." in scheme  # RFC 8252 section 7.1 private-use (reverse domain) scheme
 
 
 def _str_array(doc: Mapping[str, Any], name: str) -> list[str] | None:
@@ -397,6 +420,8 @@ def validate_document(client_id: str, body: bytes | str, settings: CimdSettings)
         host = (urlsplit(str(jwks_uri)).hostname or "").lower()
         if _host_refused(host, settings.allow_loopback):
             raise _refuse(invalid, "jwks_uri host is localhost or a special-use address")
+        if settings.allowed_hosts is not None and not any(_host_allowed(host, p) for p in settings.allowed_hosts):
+            raise _refuse(invalid, "jwks_uri host is not allowed here")
 
     methods = _str_array(doc, "token_endpoint_auth_methods_supported")  # 5
     single = doc.get("token_endpoint_auth_method")
@@ -418,8 +443,11 @@ def validate_document(client_id: str, body: bytes | str, settings: CimdSettings)
     grants = _str_array(doc, "grant_types")
     responses = _str_array(doc, "response_types")
     for uri in redirect_uris or []:
-        if not _SCHEME.match(uri) or "#" in uri:
-            raise _refuse(invalid, "redirect_uris must be absolute URLs without fragments")
+        if not _redirect_uri_ok(uri):
+            raise _refuse(
+                invalid,
+                "redirect_uris must be https, http on a loopback host, or a private-use scheme, without fragments",
+            )
 
     grants_ok = [g for g in (grants if grants is not None else ["authorization_code"]) if g in settings.grant_types]
     responses_ok = [r for r in (responses if responses is not None else ["code"]) if r in settings.response_types]
@@ -682,9 +710,8 @@ class ClientAuthenticator:
             raise _refuse(invalid, "the client_id parameter does not match the assertion")
         aud = c.get("aud")  # 7
         accepted = {self.settings.issuer} | ({self.settings.token_endpoint} if self.settings.token_endpoint else set())
-        auds = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
-        if not any(isinstance(a, str) and a in accepted for a in auds):
-            raise _refuse(invalid, "aud must name this authorization server")
+        if not isinstance(aud, str) or aud not in accepted:  # arrays refused (rfc7523bis)
+            raise _refuse(invalid, "aud must be a single string naming this authorization server")
         exp, iat, nbf = c.get("exp"), c.get("iat"), c.get("nbf")  # 8
         if not _is_num(exp) or ("iat" in c and not _is_num(iat)) or ("nbf" in c and not _is_num(nbf)):
             raise _refuse(invalid, "exp is required; exp, iat and nbf must be numbers")
@@ -751,18 +778,105 @@ def system_resolve(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
+class _Abortable:
+    """The sockets of one fetch, so the waiting side can close them when the deadline passes."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._socks: list[socket.socket] = []
+        self.aborted = False
+
+    def add(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._socks.append(sock)
+            if self.aborted:
+                _shutdown(sock)
+        if self.aborted:
+            raise TimeoutError("fetch deadline exceeded")
+
+    def abort(self) -> None:
+        """Shut down every socket: a blocked recv/send/handshake in the worker returns at once."""
+        with self._lock:
+            self.aborted = True
+            for sock in self._socks:
+                _shutdown(sock)
+
+    def close(self) -> None:
+        with self._lock:
+            for sock in self._socks:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self._socks.clear()
+
+
+def _shutdown(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # not connected, or already closed
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Reads from ``sock`` with the socket timeout set to the time left before every read.
+
+    The timeout of a plain socket restarts on every recv, so a server dripping one
+    byte at a time could hold a fetch open forever; this makes the deadline real.
+    """
+
+    def __init__(self, sock: socket.socket, remaining: Callable[[], float]) -> None:
+        self._sock = sock
+        self._remaining = remaining
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        self._sock.settimeout(self._remaining())
+        return self._sock.recv_into(buffer)
+
+
+class _DeadlineSocket:
+    """What http.client sees as its socket: sends and reads bounded by the fetch deadline."""
+
+    def __init__(self, sock: socket.socket, remaining: Callable[[], float]) -> None:
+        self._sock = sock
+        self._remaining = remaining
+
+    def sendall(self, data: bytes) -> None:
+        self._sock.settimeout(self._remaining())
+        self._sock.sendall(data)
+
+    def makefile(self, mode: str = "rb", *args: Any, **kwargs: Any) -> io.BufferedReader:
+        return io.BufferedReader(_DeadlineReader(self._sock, self._remaining))
+
+    def close(self) -> None:
+        pass  # closed by the fetch's _Abortable
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+
 class SafeFetcher:
     """GET with the SSRF guard of design-cimd.md sections 4 and 5.
 
     Resolves the host once, refuses the fetch if **any** address is special-use
-    (loopback only with ``allow_loopback``), then connects only to a checked address
-    (pinned: no second resolution), keeping TLS SNI and certificate verification
-    against the host name. Sends ``Accept: application/json``, no cookies or
-    credentials, follows no redirects (the 3xx status is returned), reads at most
-    ``max_bytes`` and gives up after ``timeout`` seconds overall (DNS included).
+    (loopback only with ``allow_loopback``, and a ``localhost`` name must then resolve
+    only to loopback addresses), then connects only to a checked address (pinned: no
+    second resolution), keeping TLS SNI and certificate verification against the host
+    name. Sends ``Accept: application/json``, no cookies or credentials, follows no
+    redirects (the 3xx status is returned) and reads at most ``max_bytes``.
 
-    Raises :class:`FetchRefused` for terminal refusals and OSError/TimeoutError for
-    network failures. ``resolve`` and ``ssl_context`` are injectable for tests.
+    ``timeout`` is a hard deadline for the whole exchange: every socket operation is
+    bounded by the time left, and when the deadline passes the waiting side shuts the
+    socket down, whatever stage the worker thread is in, so it ends promptly. (Only
+    a blocked system DNS lookup cannot be interrupted; the caller still gets its
+    TimeoutError on time.)
+
+    Raises :class:`FetchRefused` for terminal refusals (including malformed HTTP) and
+    OSError/TimeoutError for network failures. ``resolve`` and ``ssl_context`` are
+    injectable for tests.
     """
 
     def __init__(
@@ -795,8 +909,12 @@ class SafeFetcher:
             raise FetchRefused("invalid port") from None
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         deadline = time.monotonic() + self.timeout
+        socks = _Abortable()
         return run_with_deadline(
-            lambda: self._fetch(parts.scheme, host, port, target, deadline), self.timeout, "metadata fetch"
+            lambda: self._fetch(parts.scheme, host, port, target, deadline, socks),
+            self.timeout,
+            "metadata fetch",
+            on_timeout=socks.abort,
         )
 
     async def fetch_async(self, url: str) -> HttpResponse:
@@ -808,20 +926,44 @@ class SafeFetcher:
         addrs = [host] if literal is not None else list(self.resolve(host, port))
         if not addrs:
             raise OSError(f"{host} did not resolve")
+        loopback_name = _is_loopback_name(host)
         for a in addrs:
-            if _ip(a.split("%", 1)[0]) is None:
+            ip = _ip(a.split("%", 1)[0])
+            if ip is None:
                 raise FetchRefused("the resolver returned something that is not an IP address")
-            if is_special_use(a.split("%", 1)[0]) and not (self.allow_loopback and _is_loopback(a.split("%", 1)[0])):
+            if loopback_name and not ip.is_loopback:
+                raise FetchRefused("a localhost name must resolve only to loopback addresses")
+            if is_special_use(str(ip)) and not (self.allow_loopback and ip.is_loopback):
                 raise FetchRefused("the host resolves to a special-use address")
         return addrs
 
-    def _fetch(self, scheme: str, host: str, port: int, target: str, deadline: float) -> HttpResponse:
+    def _fetch(
+        self, scheme: str, host: str, port: int, target: str, deadline: float, socks: _Abortable
+    ) -> HttpResponse:
         def remaining() -> float:
             left = deadline - time.monotonic()
-            if left <= 0:
+            if left <= 0 or socks.aborted:
                 raise TimeoutError("fetch deadline exceeded")
             return left
 
+        try:
+            return self._exchange(scheme, host, port, target, remaining, socks)
+        except http.client.HTTPException as exc:
+            if isinstance(exc, ConnectionError):  # RemoteDisconnected: a connection error
+                raise
+            raise FetchRefused(f"malformed HTTP response ({type(exc).__name__})") from None
+        finally:
+            socks.close()
+
+    def _exchange(
+        self,
+        scheme: str,
+        host: str,
+        port: int,
+        target: str,
+        remaining: Callable[[], float],
+        socks: _Abortable,
+    ) -> HttpResponse:
         addrs = self._addresses(host, port)
         sock: socket.socket | None = None
         last: Exception | None = None
@@ -833,43 +975,38 @@ class SafeFetcher:
                 last = exc
         if sock is None:
             raise last or OSError("could not connect")
-        conn: http.client.HTTPConnection | None = None
-        try:
-            if scheme == "https":
-                sock.settimeout(remaining())
-                sock = self.ssl_context.wrap_socket(sock, server_hostname=host)
-                conn = http.client.HTTPSConnection(host, port, timeout=remaining(), context=self.ssl_context)
-            else:
-                conn = http.client.HTTPConnection(host, port, timeout=remaining())
-            conn.sock = sock  # pinned: http.client never resolves or connects itself
-            conn.request("GET", target, headers={"Accept": "application/json", "User-Agent": "oauth-wag"})
+        socks.add(sock)
+        if scheme == "https":
+            sock = self.ssl_context.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
+            socks.add(sock)  # the TLS socket now owns the descriptor
             sock.settimeout(remaining())
-            resp = conn.getresponse()
-            headers: dict[str, str] = {}
-            for k, v in resp.getheaders():
-                k = k.lower()
-                headers[k] = f"{headers[k]}, {v}" if k in headers else v
-            if resp.status != 200:
-                return HttpResponse(resp.status, b"", headers)
-            length = resp.getheader("content-length")
-            if length is not None and length.isdigit() and int(length) > self.max_bytes:
+            sock.do_handshake()  # a dripping handshake is cut off by socks.abort()
+            conn: http.client.HTTPConnection = http.client.HTTPSConnection(host, port, context=self.ssl_context)
+        else:
+            conn = http.client.HTTPConnection(host, port)
+        conn.sock = _DeadlineSocket(sock, remaining)  # pinned: http.client never resolves or connects itself
+        conn.request("GET", target, headers={"Accept": "application/json", "User-Agent": "oauth-wag"})
+        resp = conn.getresponse()
+        headers: dict[str, str] = {}
+        for k, v in resp.getheaders():
+            k = k.lower()
+            headers[k] = f"{headers[k]}, {v}" if k in headers else v
+        if resp.status != 200:
+            return HttpResponse(resp.status, b"", headers)
+        length = resp.getheader("content-length")
+        if length is not None and length.isdigit() and int(length) > self.max_bytes:
+            raise FetchRefused(f"the document is larger than {self.max_bytes} bytes")
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            chunk = resp.read(min(65536, self.max_bytes + 1 - size))
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > self.max_bytes:
                 raise FetchRefused(f"the document is larger than {self.max_bytes} bytes")
-            chunks: list[bytes] = []
-            size = 0
-            while True:
-                remaining()  # each read is bounded by the socket timeout; the worker thread by the deadline
-                chunk = resp.read(min(65536, self.max_bytes + 1 - size))
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > self.max_bytes:
-                    raise FetchRefused(f"the document is larger than {self.max_bytes} bytes")
-                chunks.append(chunk)
-            return HttpResponse(resp.status, b"".join(chunks), headers)
-        finally:
-            if conn is not None:
-                conn.close()
-            sock.close()
+            chunks.append(chunk)
+        return HttpResponse(resp.status, b"".join(chunks), headers)
 
 
 def _fetchers(
@@ -898,16 +1035,82 @@ class _Entry:
     fresh_until: float
 
 
+@dataclass
+class _Failure:
+    """The last failed fetch of a client_id: no new fetch until ``at + min_fetch_interval``."""
+
+    at: float
+    reason: str
+    detail: str
+    transient: bool
+
+
+def _set_done(fut: asyncio.Future[None]) -> None:
+    if not fut.done():
+        fut.set_result(None)
+
+
+class _Flight:
+    """One in-progress fetch of a client_id, shared by every concurrent resolution (sync or async)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._event = threading.Event()
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+        self._done = False
+        self.metadata: ClientMetadata | None = None
+        self.error: BaseException | None = None
+
+    def finish(self, metadata: ClientMetadata | None, error: BaseException | None) -> None:
+        with self._lock:
+            self.metadata, self.error, self._done = metadata, error, True
+            waiters, self._waiters = self._waiters, []
+        self._event.set()
+        for loop, fut in waiters:
+            try:
+                loop.call_soon_threadsafe(_set_done, fut)
+            except RuntimeError:  # that event loop is closed
+                pass
+
+    def wait(self) -> ClientMetadata:
+        self._event.wait()
+        return self._outcome()
+
+    async def await_(self) -> ClientMetadata:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[None] | None = None
+        with self._lock:
+            if not self._done:
+                fut = loop.create_future()
+                self._waiters.append((loop, fut))
+        if fut is not None:
+            await fut
+        return self._outcome()
+
+    def _outcome(self) -> ClientMetadata:
+        if self.metadata is not None:
+            return self.metadata
+        err = self.error
+        if isinstance(err, WagError):
+            raise _refuse(err.reason, err.detail)
+        raise _refuse("client_metadata_unavailable", "the shared fetch of this document did not complete")
+
+
 class Resolver:
     """Fetch, validate and cache Client ID Metadata Documents (design-cimd.md sections 3-7).
 
     * ``client_id`` is checked (:func:`check_client_id`) before any fetch;
+    * concurrent resolutions of one ``client_id`` (threads or tasks) share one fetch;
     * a valid document is cached for :func:`cache_ttl` seconds; errors and invalid
       documents are never cached (a terminal failure also drops the cached document);
+    * after a failed fetch the ``client_id`` is not fetched again for
+      ``min_fetch_interval`` seconds: requests in between fail with the same reason
+      (or keep getting the stale document, below) without a fetch;
     * a transient failure (network error, timeout, 5xx) while refreshing keeps serving
       the cached document until ``max_cache_ttl`` after it was fetched;
     * otherwise transient failures are ``client_metadata_unavailable`` (HTTP 503) and
-      everything else ``client_metadata_invalid`` or a document validation reason.
+      everything else (malformed HTTP included) ``client_metadata_invalid`` or a
+      document validation reason.
 
     The default fetcher is a :class:`SafeFetcher` configured from ``settings``.
     """
@@ -934,69 +1137,134 @@ class Resolver:
         self.clock = clock
         self.max_entries = max_entries
         self._cache: OrderedDict[str, _Entry] = OrderedDict()
+        self._failures: OrderedDict[str, _Failure] = OrderedDict()
+        self._flights: dict[str, _Flight] = {}
         self._lock = threading.Lock()
 
     def resolve(self, client_id: str, *, now: float | None = None) -> ClientMetadata:
         """The validated metadata for ``client_id``. Raises :class:`~oauth_wag.WagError`."""
         t = self.clock() if now is None else now
-        cached = self._lookup(client_id, t)
-        if isinstance(cached, ClientMetadata):
-            return cached
+        found, stale, flight, leader = self._begin(client_id, t)
+        if found is not None:
+            return found
+        assert flight is not None
+        if not leader:
+            return flight.wait()
+        metadata: ClientMetadata | None = None
+        error: BaseException | None = None
         try:
-            outcome: HttpResponse | BaseException = self.fetcher(client_id)
-        except Exception as exc:
-            outcome = exc
-        return self._settle(client_id, outcome, cached, t)
+            try:
+                outcome: HttpResponse | BaseException = self.fetcher(client_id)
+            except Exception as exc:
+                outcome = exc
+            metadata = self._settle(client_id, outcome, stale, t)
+            return metadata
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._end(client_id, flight, metadata, error)
 
     async def aresolve(self, client_id: str, *, now: float | None = None) -> ClientMetadata:
         """Async :meth:`resolve`."""
         t = self.clock() if now is None else now
-        cached = self._lookup(client_id, t)
-        if isinstance(cached, ClientMetadata):
-            return cached
+        found, stale, flight, leader = self._begin(client_id, t)
+        if found is not None:
+            return found
+        assert flight is not None
+        if not leader:
+            return await flight.await_()
+        metadata: ClientMetadata | None = None
+        error: BaseException | None = None
         try:
-            outcome: HttpResponse | BaseException = await self.async_fetcher(client_id)
-        except Exception as exc:
-            outcome = exc
-        return self._settle(client_id, outcome, cached, t)
+            try:
+                outcome: HttpResponse | BaseException = await self.async_fetcher(client_id)
+            except Exception as exc:
+                outcome = exc
+            metadata = self._settle(client_id, outcome, stale, t)
+            return metadata
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            self._end(client_id, flight, metadata, error)
 
     def invalidate(self, client_id: str) -> None:
-        """Forget a cached document."""
+        """Forget a cached document (and any recorded fetch failure)."""
         with self._lock:
             self._cache.pop(client_id, None)
+            self._failures.pop(client_id, None)
 
-    def _lookup(self, client_id: str, now: float) -> ClientMetadata | _Entry | None:
+    def _begin(self, client_id: str, now: float) -> tuple[ClientMetadata | None, _Entry | None, _Flight | None, bool]:
+        """(cached or stale-served metadata, stale entry, flight, whether this caller fetches)."""
         check_client_id(client_id, self.settings)
         with self._lock:
             entry = self._cache.get(client_id)
-        if entry is not None and now < entry.fresh_until:
-            return entry.metadata
-        return entry
+            if entry is not None and now < entry.fresh_until:
+                return entry.metadata, entry, None, False
+            failure = self._failures.get(client_id)
+            if failure is not None and now < failure.at + self.settings.min_fetch_interval:
+                if failure.transient and entry is not None and now < entry.fetched_at + self.settings.max_cache_ttl:
+                    return entry.metadata, entry, None, False
+                raise _refuse(failure.reason, failure.detail)
+            flight = self._flights.get(client_id)
+            if flight is not None:
+                return None, entry, flight, False
+            flight = self._flights[client_id] = _Flight()
+            return None, entry, flight, True
 
-    def _settle(self, client_id: str, outcome: HttpResponse | BaseException, stale: Any, now: float) -> ClientMetadata:
-        transient: str | None = None
+    def _end(
+        self, client_id: str, flight: _Flight, metadata: ClientMetadata | None, error: BaseException | None
+    ) -> None:
+        with self._lock:
+            if self._flights.get(client_id) is flight:
+                del self._flights[client_id]
+        flight.finish(metadata, error)
+
+    def _fail(self, client_id: str, now: float, reason: str, detail: str, *, transient: bool) -> None:
+        with self._lock:
+            if not transient:
+                self._cache.pop(client_id, None)
+            self._failures[client_id] = _Failure(now, reason, detail, transient)
+            self._failures.move_to_end(client_id)
+            while len(self._failures) > self.max_entries:
+                self._failures.popitem(last=False)
+
+    def _settle(
+        self, client_id: str, outcome: HttpResponse | BaseException, stale: _Entry | None, now: float
+    ) -> ClientMetadata:
+        invalid = "client_metadata_invalid"
         if isinstance(outcome, FetchRefused):
-            self.invalidate(client_id)
-            raise _refuse("client_metadata_invalid", f"the document cannot be fetched: {outcome}")
+            detail = f"the document cannot be fetched: {outcome}"
+            self._fail(client_id, now, invalid, detail, transient=False)
+            raise _refuse(invalid, detail)
+        if isinstance(outcome, http.client.HTTPException) and not isinstance(outcome, ConnectionError):
+            detail = f"the client's server sent a malformed HTTP response ({type(outcome).__name__})"
+            self._fail(client_id, now, invalid, detail, transient=False)
+            raise _refuse(invalid, detail)
+        transient: str | None = None
         if isinstance(outcome, BaseException):
             transient = f"fetching the document failed ({type(outcome).__name__})"
         elif outcome.status >= 500:
             transient = f"the client's server returned HTTP {outcome.status}"
         if transient is not None:
-            if isinstance(stale, _Entry) and now < stale.fetched_at + self.settings.max_cache_ttl:
+            self._fail(client_id, now, "client_metadata_unavailable", transient, transient=True)
+            if stale is not None and now < stale.fetched_at + self.settings.max_cache_ttl:
                 return stale.metadata
             raise _refuse("client_metadata_unavailable", transient)
         assert isinstance(outcome, HttpResponse)
         if outcome.status != 200:
-            self.invalidate(client_id)
-            raise _refuse("client_metadata_invalid", f"fetching the document returned HTTP {outcome.status}")
+            detail = f"fetching the document returned HTTP {outcome.status}"
+            self._fail(client_id, now, invalid, detail, transient=False)
+            raise _refuse(invalid, detail)
         try:
             metadata = validate_document(client_id, outcome.body, self.settings)
-        except WagError:
-            self.invalidate(client_id)
+        except WagError as exc:
+            self._fail(client_id, now, exc.reason, exc.detail, transient=False)
             raise
         entry = _Entry(metadata, now, now + cache_ttl(outcome.headers, self.settings))
         with self._lock:
+            self._failures.pop(client_id, None)
             self._cache[client_id] = entry
             self._cache.move_to_end(client_id)
             while len(self._cache) > self.max_entries:

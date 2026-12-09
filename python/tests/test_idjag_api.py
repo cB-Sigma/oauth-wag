@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 import pytest
 
 from oauth_wag import ConfigError, MemoryReplayStore, SignError, SigningKey, WagError, sign
+from oauth_wag._verify import _split
 from oauth_wag.idjag import IdJagPolicy, IdJagRegistration, IdJagVerifier, dispatch, sign_idjag
 
 AS = "https://as.example.com"
@@ -70,6 +72,9 @@ def test_async_only_store_needs_averify() -> None:
     v = IdJagVerifier(issuer=AS, resources=[MCP], registrations=[reg], replay_store=AsyncOnly())
     with pytest.raises(TypeError):
         v.verify(grant(), client_id=CLIENT, now=1000)
+    g = v.check(grant(), client_id=CLIENT, now=1000)
+    with pytest.raises(TypeError):  # a programming error, never replay_unavailable
+        v.consume(g, now=1000)
     assert asyncio.run(v.averify(grant(), client_id=CLIENT, now=1000)).client_id == CLIENT
 
 
@@ -105,6 +110,9 @@ def test_config_checks_verifier_before_registrations() -> None:
         ({"policy": {"unknown": 1}}, "policy_invalid"),
         ({"max_lifetime": 0}, "policy_invalid"),
         ({"discovery": "saml"}, "keys_missing"),
+        ({"policy": {"claims": {"email": ["p@corp.example"]}}}, "policy_invalid"),
+        ({"policy": {"claims": {"email_verified": ["true"]}}}, "policy_invalid"),
+        ({"policy": {"claims": {"aud_sub": ["x"]}}, "trust_email": True}, "policy_invalid"),
         ({"algorithms": ["none"]}, "alg_forbidden"),
     ],
 )
@@ -114,6 +122,60 @@ def test_registration_config_errors(reg: dict[str, Any], code: str) -> None:
     with pytest.raises(ConfigError) as info:
         IdJagVerifier.from_config({"issuer": AS, "resources": [MCP]}, [base])
     assert info.value.code == code
+
+
+def test_policy_claims_on_trusted_claims_need_the_trust_flag() -> None:
+    base: dict[str, Any] = {"id": "corp", "issuer": IDP, "jwks": {"keys": [KEY.public_jwk()]}}
+    pol = {"claims": {"email": ["p@corp.example"], "aud_sub": ["x"]}}
+    IdJagVerifier.from_config(
+        {"issuer": AS, "resources": [MCP]}, [{**base, "policy": pol, "trust_email": True, "trust_aud_sub": True}]
+    )
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_consume_rechecks_expiry(mode: str) -> None:
+    v = verifier()
+    store = v.replay_store
+    g = v.check(grant(ttl=60), client_id=CLIENT, now=1000)  # exp 1060, skew 30
+    with pytest.raises(WagError) as info:
+        if mode == "sync":
+            v.consume(g, now=1090)
+        else:
+            asyncio.run(v.aconsume(g, now=1090))
+    assert (info.value.reason, info.value.error) == ("expired", "invalid_grant")
+    assert isinstance(store, MemoryReplayStore) and len(store) == 0  # the jti was not spent
+    if mode == "sync":
+        v.consume(g, now=1089)
+    else:
+        asyncio.run(v.aconsume(g, now=1089))
+
+
+def test_single_tenant_registration_refuses_a_tenant_claim() -> None:
+    v = verifier()
+    with pytest.raises(WagError) as info:
+        v.check(grant(tenant="t1"), client_id=CLIENT)
+    assert info.value.reason == "tenant_unknown"
+
+
+@pytest.mark.parametrize("scope", ["", " ", "   "])
+def test_blank_scope_claim_counts_as_absent(scope: str) -> None:
+    reg = IdJagRegistration(
+        id="corp", issuer=IDP, jwks={"keys": [KEY.public_jwk()]}, policy=IdJagPolicy(default_scope="read")
+    )
+    v = IdJagVerifier(issuer=AS, resources=[MCP], registrations=[reg], clock=lambda: 1000.0)
+    assert v.check(grant(scope=scope), client_id=CLIENT).scope == "read"
+
+
+def test_huge_scope_parameter_is_linear() -> None:
+    v = verifier()
+    tokens = " ".join(f"s{i}" for i in range(60000))  # ~400 KB of distinct tokens
+    assert len(tokens) > 400_000
+    start = time.monotonic()
+    assert len(_split(tokens + " " + tokens)) == 60000
+    with pytest.raises(WagError) as info:
+        v.check(grant(scope="s1 s2"), client_id=CLIENT, scope=tokens)
+    assert info.value.reason == "scope_not_allowed"
+    assert time.monotonic() - start < 2.0
 
 
 def test_verifier_is_frozen() -> None:
