@@ -61,8 +61,14 @@ class Unavailable extends Error {}
 
 function json(resp: HttpResponse, what: string): unknown {
   if (resp.status !== 200) throw new Unavailable(`${what} returned HTTP ${resp.status}`);
-  const text = typeof resp.body === "string" ? resp.body : utf8Strict.decode(resp.body);
-  if (text.length > MAX_DOCUMENT_BYTES) throw new Unavailable(`${what} is too large`);
+  const bytes = typeof resp.body === "string" ? new TextEncoder().encode(resp.body) : resp.body;
+  if (bytes.length > MAX_DOCUMENT_BYTES) throw new Unavailable(`${what} is too large`);
+  let text: string;
+  try {
+    text = utf8Strict.decode(bytes);
+  } catch {
+    throw new Unavailable(`${what} is not UTF-8`);
+  }
   try {
     return JSON.parse(text);
   } catch {

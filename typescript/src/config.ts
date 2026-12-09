@@ -10,12 +10,22 @@ export const CLAUDE_TAG_JWKS_URI = "https://identity.anthropic.com/agents/jwks.j
 const UNAUTHORIZING_CLAIMS = new Set(["nickname"]);
 const CLAUDE_TAG_SUBJECT_PREFIX = (org: string) => `wimse://identity.anthropic.com/org/${org}/agent/`;
 
-const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+const LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+const HOST = `(?:${LABEL}(?:\\.${LABEL})*|\\[[0-9A-Fa-f:.]+\\])`;
+const PORT = "(?::([0-9]{1,5}))?";
+const PCHAR = "(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})";
+const PATH = `(?:/${PCHAR}*)*`;
+const QUERY = `(?:\\?(?:${PCHAR}|[/?])*)?`;
+/** docs/design.md section 3 "URL grammar": identical in every oauth-wag language. */
+const HTTPS_URL = new RegExp(`^https://${HOST}${PORT}${PATH}$`);
+const HTTPS_URL_Q = new RegExp(`^https://${HOST}${PORT}${PATH}${QUERY}$`);
+const LOOPBACK_URL = new RegExp(`^http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])${PORT}${PATH}$`);
 
 /**
- * https URL with a host, no userinfo and no `?` or `#` (RFC 8414 section 2). Throws otherwise.
- * `allowLoopbackHttp` also admits http://localhost (127.0.0.1, [::1]) for a local authorization
- * server; never for a Workload Identity Provider.
+ * Check a URL against the grammar of docs/design.md section 3: literal lower-case https://, a DNS
+ * name or bracketed IPv6 host, optional port up to 65535, an RFC 3986 path, no userinfo or fragment,
+ * a query only if `allowQuery`. `allowLoopbackHttp` admits http://localhost, 127.0.0.1 and [::1]
+ * (an authorization server in development; never a Workload Identity Provider).
  */
 export function checkIssuerUrl(
   value: unknown,
@@ -24,15 +34,10 @@ export function checkIssuerUrl(
   allowQuery = false,
 ): asserts value is string {
   if (typeof value !== "string") throw new Error(`${what} must be a string`);
-  let u: URL;
-  try {
-    u = new URL(value);
-  } catch {
-    throw new Error(`${what} must be an https URL: ${JSON.stringify(value).slice(0, 80)}`);
-  }
-  const schemeOk = u.protocol === "https:" || (allowLoopbackHttp && u.protocol === "http:" && LOOPBACK_HOSTS.includes(u.hostname));
-  if (!schemeOk || !u.hostname || (value.includes("?") && !allowQuery) || value.includes("#") || value.includes("@")) {
-    throw new Error(`${what} must be an https URL without query or fragment: ${JSON.stringify(value).slice(0, 80)}`);
+  let m = (allowQuery ? HTTPS_URL_Q : HTTPS_URL).exec(value);
+  if (!m && allowLoopbackHttp) m = LOOPBACK_URL.exec(value);
+  if (!m || (m[1] !== undefined && Number(m[1]) > 65535)) {
+    throw new Error(`${what} must be an https URL without userinfo, query or fragment: ${JSON.stringify(value.slice(0, 80))}`);
   }
 }
 
@@ -114,8 +119,9 @@ function strList(v: unknown, what: string): string[] {
 
 function validatedPolicy(p: unknown, id: string): Policy {
   if (!isObj(p)) throw new ConfigError("policy_invalid", `registration ${id}: policy must be an object`);
-  for (const k of Object.keys(p)) {
+  for (const [k, v] of Object.entries(p)) {
     if (!KNOWN_POLICY.has(k)) throw new ConfigError("policy_invalid", `registration ${id}: unknown policy field ${k}`);
+    if (v === null) throw new ConfigError("policy_invalid", `registration ${id}: policy ${k} must not be null`);
   }
   const out: Policy = {};
   if (p.subjects !== undefined) {
@@ -132,7 +138,7 @@ function validatedPolicy(p: unknown, id: string): Policy {
   }
   if (p.claims !== undefined) {
     if (!isObj(p.claims)) throw new ConfigError("policy_invalid", "policy claims must map claim names to lists of strings");
-    const claims: Record<string, string[]> = {};
+    const claims: Record<string, string[]> = Object.create(null);
     for (const [k, v] of Object.entries(p.claims)) {
       if (UNAUTHORIZING_CLAIMS.has(k)) throw new ConfigError("policy_invalid", `policy cannot authorize on ${k}`);
       claims[k] = strList(v, `policy claims[${k}]`);
@@ -166,8 +172,9 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
   if (!isObj(input)) throw new ConfigError("policy_invalid", "registration must be an object");
   if (typeof input.id !== "string" || !input.id) throw new ConfigError("policy_invalid", "registration id must be a non-empty string");
   const id = input.id;
-  for (const k of Object.keys(input)) {
+  for (const [k, v] of Object.entries(input)) {
     if (!KNOWN_REG.has(k)) throw new ConfigError("policy_invalid", `registration ${id}: unknown field ${k}`);
+    if (v === null && k !== "policy") throw new ConfigError("policy_invalid", `registration ${id}: ${k} must not be null`);
   }
   const tenantIn = input.tenant as unknown;
   if (tenantIn !== undefined && !isObj(tenantIn)) throw new ConfigError("policy_invalid", "tenant must be an object");
@@ -197,7 +204,7 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
       policy: input.policy as Policy,
       jwks_uri: CLAUDE_TAG_JWKS_URI,
       tenant: { claim: "tenant", value: org },
-      aud_tenants: input.aud_tenants,
+      aud_tenants: Array.isArray(input.aud_tenants) ? [...input.aud_tenants] : input.aud_tenants,
       algorithms: ["ES256"],
       max_lifetime: 600,
       subjectPrefixRule: CLAUDE_TAG_SUBJECT_PREFIX(org),
@@ -210,12 +217,13 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
       id,
       issuer: input.issuer as string,
       policy: input.policy as Policy,
-      jwks: input.jwks,
+      // Copies: a caller mutating its own config objects must not change a built verifier.
+      jwks: input.jwks === undefined ? undefined : structuredClone(input.jwks),
       jwks_uri: input.jwks_uri,
       discovery: input.discovery,
-      tenant: input.tenant,
-      aud_tenants: input.aud_tenants,
-      algorithms: (input.algorithms ?? ["ES256"]) as Alg[],
+      tenant: input.tenant === undefined ? undefined : { ...input.tenant },
+      aud_tenants: Array.isArray(input.aud_tenants) ? [...input.aud_tenants] : input.aud_tenants,
+      algorithms: (Array.isArray(input.algorithms) ? [...input.algorithms] : (input.algorithms ?? ["ES256"])) as Alg[],
       max_lifetime: input.max_lifetime,
       extraTyps: [],
     };
@@ -275,6 +283,9 @@ export function resolveRegistration(input: Registration): ResolvedRegistration {
     throw new ConfigError("policy_invalid", `registration ${id}: max_lifetime must be a positive integer`);
   }
   r.policy = validatedPolicy(r.policy, id);
+  if (r.tenant) Object.freeze(r.tenant);
+  Object.freeze(r.algorithms);
+  if (r.aud_tenants) Object.freeze(r.aud_tenants);
   // policy_issuer_only
   if (!constrainsAgents(r.policy, r.tenant?.claim) && r.subjectPrefixRule === undefined) {
     throw new ConfigError(
