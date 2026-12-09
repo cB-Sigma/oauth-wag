@@ -1,6 +1,6 @@
 {
   "name": "oauth-wag",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Verify and sign Workload Authorization Grants (WAG): the OAuth jwt-bearer profile that gives each AI agent its own short-lived identity. Zero dependencies, WebCrypto: Node, Deno, Bun, edge.",
   "keywords": ["oauth", "oauth2", "workload-authorization-grant", "wag", "jwt", "rfc7523", "jwt-bearer", "ai-agents", "agent-identity", "mcp", "workload-identity", "webcrypto"],
   "license": "Apache-2.0",

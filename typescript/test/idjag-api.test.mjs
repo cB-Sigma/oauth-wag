@@ -171,3 +171,34 @@ test("tenants: multi-tenant pin, single-tenant refuses a tenant claim", async ()
   const single = await setup();
   await rejectsWith(single.v.verify(await single.tok({ tenant: "t1" }), { clientId: CLIENT, now: NOW }), "tenant_unknown");
 });
+
+test("allow_loopback (development) still refuses non-loopback http, at config and fetch time", async () => {
+  const { loopbackFetcher } = await import("../dist/idjag.js");
+  for (const url of ["http://idp.example.com/jwks", "http://127.0.0.1.nip.io/jwks", "http://10.0.0.1/jwks"]) {
+    await assert.rejects(loopbackFetcher(url), /loopback/);
+  }
+  const reg = { id: "corp", issuer: IDP, jwks_uri: "http://idp.example.com/jwks", policy: {} };
+  assert.throws(
+    () => IdJagVerifier.fromConfig({ issuer: AS, resources: [MCP], allow_loopback: true }, [reg]),
+    (e) => e instanceof ConfigError && e.code === "keys_missing",
+  );
+  assert.throws(
+    () => new IdJagVerifier({ issuer: AS, resources: [MCP], registrations: [], allowLoopback: "yes" }),
+    (e) => e instanceof ConfigError && e.code === "verifier_invalid",
+  );
+  // a discovery document naming a public http jwks_uri: keys_unavailable, never fetched
+  const key = await SigningKey.generate("ES256", "k1");
+  const fetched = [];
+  const fetcher = async (url) => {
+    fetched.push(url);
+    return { status: 200, body: JSON.stringify({ issuer: IDP, jwks_uri: "http://idp.example.com/jwks" }) };
+  };
+  const v = IdJagVerifier.fromConfig(
+    { issuer: AS, resources: [MCP], allow_loopback: true },
+    [{ id: "corp", issuer: IDP, discovery: "oauth", policy: {} }],
+    { fetcher },
+  );
+  const t = await signIdJag(key, { issuer: IDP, subject: "u1", audience: AS, client_id: CLIENT, now: NOW });
+  await rejectsWith(v.check(t, { clientId: CLIENT, now: NOW }), "keys_unavailable");
+  assert.deepEqual(fetched, [`${IDP}/.well-known/oauth-authorization-server`]);
+});

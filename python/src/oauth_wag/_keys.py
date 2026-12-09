@@ -53,14 +53,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _opener = urllib.request.build_opener(_NoRedirect())
+#: Loopback development fetches (ID-JAG ``allow_loopback``) never go through a proxy.
+_loopback_opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
 
 
-def _fetch_blocking(url: str, deadline: float) -> HttpResponse:
+def _fetch_blocking(url: str, deadline: float, opener: urllib.request.OpenerDirector = _opener) -> HttpResponse:
     req = urllib.request.Request(  # noqa: S310 - https only, checked by the caller
         url, headers={"Accept": "application/json", "Accept-Encoding": "identity", "User-Agent": "oauth-wag"}
     )
     try:
-        with _opener.open(req, timeout=FETCH_TIMEOUT) as resp:
+        with opener.open(req, timeout=FETCH_TIMEOUT) as resp:
             status = resp.status
             chunks: list[bytes] = []
             size = 0
@@ -85,6 +87,22 @@ def default_fetcher(url: str) -> HttpResponse:
         raise ValueError("only https URLs are fetched")
     deadline = time.monotonic() + FETCH_TIMEOUT
     return run_with_deadline(lambda: _fetch_blocking(url, deadline), FETCH_TIMEOUT, "key fetch")
+
+
+def loopback_fetcher(url: str) -> HttpResponse:
+    """Development only (ID-JAG ``allow_loopback``): :func:`default_fetcher` that also GETs
+    ``http://localhost``, ``http://127.0.0.1`` and ``http://[::1]`` URLs (no proxy).
+
+    Every other non-https URL is still refused before any network access.
+    """
+    if urlsplit(url).scheme == "https":
+        return default_fetcher(url)
+    try:
+        check_issuer_url(url, "url", allow_loopback_http=True)
+    except ValueError:
+        raise ValueError("only https URLs and http loopback URLs are fetched") from None
+    deadline = time.monotonic() + FETCH_TIMEOUT
+    return run_with_deadline(lambda: _fetch_blocking(url, deadline, _loopback_opener), FETCH_TIMEOUT, "key fetch")
 
 
 _T = TypeVar("_T")
@@ -123,6 +141,11 @@ async def default_async_fetcher(url: str) -> HttpResponse:
     return await asyncio.to_thread(default_fetcher, url)
 
 
+async def loopback_async_fetcher(url: str) -> HttpResponse:
+    """Runs :func:`loopback_fetcher` in a worker thread (development only)."""
+    return await asyncio.to_thread(loopback_fetcher, url)
+
+
 def discovery_url(issuer: str, kind: str) -> str:
     """OIDC: append to the issuer; RFC 8414: insert before the path. One terminating '/' is removed."""
     if kind == "openid":
@@ -158,8 +181,11 @@ class KeySource:
     * if a refresh fails or is rate-limited, the last good keys keep being used.
     """
 
-    def __init__(self, reg: KeyConfig, cache_ttl: float, refetch_interval: float) -> None:
+    def __init__(
+        self, reg: KeyConfig, cache_ttl: float, refetch_interval: float, *, allow_loopback: bool = False
+    ) -> None:
         self.reg = reg
+        self.allow_loopback = allow_loopback  # ID-JAG development option: http loopback jwks_uri
         self.cache_ttl = cache_ttl
         self.refetch_interval = refetch_interval
         self._static = reg.jwks is not None
@@ -183,7 +209,7 @@ class KeySource:
             raise _Unavailable("discovery document issuer does not match the registration")
         uri = doc.get("jwks_uri")
         try:
-            check_issuer_url(uri, "jwks_uri", allow_query=True)
+            check_issuer_url(uri, "jwks_uri", allow_query=True, allow_loopback_http=self.allow_loopback)
         except ValueError:
             raise _Unavailable("discovery document has no https jwks_uri") from None
         return str(uri)

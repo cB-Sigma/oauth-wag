@@ -52,7 +52,7 @@ from .replay import (
 )
 from .token_endpoint import TokenRequest, TokenRequestError, error_response, parse_token_request
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "CIMD_REASONS",

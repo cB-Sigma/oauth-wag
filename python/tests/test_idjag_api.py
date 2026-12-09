@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from typing import Any
 
 import pytest
 
-from oauth_wag import ConfigError, MemoryReplayStore, SignError, SigningKey, WagError, sign
+from oauth_wag import (
+    ConfigError,
+    HttpResponse,
+    MemoryReplayStore,
+    SignError,
+    SigningKey,
+    WagError,
+    default_fetcher,
+    sign,
+)
 from oauth_wag._verify import _split
 from oauth_wag.idjag import IdJagPolicy, IdJagRegistration, IdJagVerifier, dispatch, sign_idjag
 
@@ -214,3 +224,49 @@ def test_consume_rechecks_expiry_without_single_use(mode: str) -> None:
             v.consume(g, now=1089)
         else:
             asyncio.run(v.aconsume(g, now=1089))
+
+
+def test_allow_loopback_fetchers_refuse_non_loopback_http() -> None:
+    """D-I7: the option admits only loopback http, checked before any network access."""
+    reg = {"id": "corp", "issuer": "http://127.0.0.1:8443", "discovery": "oauth", "policy": {}}
+    v = IdJagVerifier.from_config({"issuer": AS, "resources": [MCP], "allow_loopback": True}, [reg])
+    assert v.fetcher is not default_fetcher
+    for url in ("http://idp.example.com/jwks", "http://127.0.0.1.nip.io/jwks", "http://10.0.0.1/jwks"):
+        with pytest.raises(ValueError, match="loopback"):
+            v.fetcher(url)
+        with pytest.raises(ValueError, match="loopback"):
+            asyncio.run(v.async_fetcher(url))
+    # off by default: the plain fetcher refuses every http URL, loopback included
+    plain = IdJagVerifier.from_config({"issuer": AS, "resources": [MCP]}, [{**reg, "issuer": IDP}])
+    assert plain.fetcher is default_fetcher
+    with pytest.raises(ValueError, match="https"):
+        plain.fetcher("http://127.0.0.1:8443/jwks")
+
+
+def test_allow_loopback_discovery_refuses_a_public_http_jwks_uri() -> None:
+    issuer = IDP  # the option on; discovery names a non-loopback http jwks_uri
+    fetched: list[str] = []
+
+    def fetch(url: str) -> HttpResponse:
+        fetched.append(url)
+        doc = {"issuer": issuer, "jwks_uri": "http://idp.example.com/jwks"}
+        return HttpResponse(200, json.dumps(doc).encode())
+
+    reg = {"id": "corp", "issuer": issuer, "discovery": "oauth", "policy": {}}
+    v = IdJagVerifier.from_config(
+        {"issuer": AS, "resources": [MCP], "allow_loopback": True}, [reg], fetcher=fetch, clock=lambda: 1000.0
+    )
+    with pytest.raises(WagError) as exc:
+        v.check(grant(issuer=issuer), client_id=CLIENT)
+    assert exc.value.reason == "keys_unavailable"
+    assert fetched == [issuer + "/.well-known/oauth-authorization-server"]
+
+
+def test_loopback_validated_registration_is_rechecked_without_the_option() -> None:
+    reg = IdJagRegistration(
+        id="corp", issuer="http://localhost", jwks={"keys": [KEY.public_jwk()]}, policy=IdJagPolicy()
+    )
+    IdJagVerifier(issuer=AS, resources=[MCP], registrations=[reg], allow_loopback=True)
+    with pytest.raises(ConfigError) as exc:
+        IdJagVerifier(issuer=AS, resources=[MCP], registrations=[reg])
+    assert exc.value.code == "issuer_invalid"

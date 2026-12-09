@@ -28,6 +28,11 @@
 //! [`WagError`]s mapped with the ID-JAG reason table ([`Profile::IdJag`]). [`IdJagVerifier::check`]
 //! verifies without spending the `jti`, [`IdJagVerifier::consume`] spends it, and
 //! [`IdJagVerifier::verify`] does both.
+//!
+//! Development only: [`IdJagVerifierConfig::allow_loopback`] (JSON `allow_loopback`, off by
+//! default, D-I7) admits mock IdPs at `http://localhost`, `http://127.0.0.1` or `http://[::1]`
+//! (issuer, `jwks_uri` and discovery) and makes the default fetcher GET them over http. Every
+//! other URL still needs https. Never enable it in production.
 
 use crate::config::{
     algorithms_from_json, check_algorithms, check_issuer_url, check_key_source,
@@ -300,8 +305,14 @@ impl IdJagRegistration {
         self
     }
 
-    /// Build from the JSON shape of the test vectors and config files, and validate.
+    /// Build from the JSON shape of the test vectors and config files, and validate (an http
+    /// loopback issuer or `jwks_uri` needs [`IdJagVerifierBuilder::registration_json`] on a
+    /// verifier with [`IdJagVerifierConfig::allow_loopback`]).
     pub fn from_json(v: &Value) -> Result<IdJagRegistration, ConfigError> {
+        Self::from_json_with(v, false)
+    }
+
+    fn from_json_with(v: &Value, allow_loopback: bool) -> Result<IdJagRegistration, ConfigError> {
         let o = v
             .as_object()
             .ok_or_else(|| ConfigError::new(C::PolicyInvalid, "registration must be an object"))?;
@@ -421,11 +432,14 @@ impl IdJagRegistration {
                 .get("tenant")
                 .and_then(Value::as_str)
                 .is_some_and(|t| !t.is_empty());
-        reg.validate_with(Some(Raw {
-            n_sources,
-            tenant_required,
-            deferred,
-        }))
+        reg.validate_with(
+            Some(Raw {
+                n_sources,
+                tenant_required,
+                deferred,
+            }),
+            allow_loopback,
+        )
     }
 
     fn tenant_pin(&self) -> Option<TenantPin> {
@@ -439,7 +453,11 @@ impl IdJagRegistration {
     }
 
     /// Validate in the documented order (design-idjag.md section 3).
-    fn validate_with(self, raw: Option<Raw>) -> Result<IdJagRegistration, ConfigError> {
+    fn validate_with(
+        self,
+        raw: Option<Raw>,
+        allow_loopback: bool,
+    ) -> Result<IdJagRegistration, ConfigError> {
         let id = self.id.clone();
         let err = |c, m: String| Err(ConfigError::new(c, format!("registration {id}: {m}")));
         let tenant_required = match &raw {
@@ -452,14 +470,14 @@ impl IdJagRegistration {
                 "a multi_tenant registration needs a tenant".into(),
             );
         }
-        if let Err(e) = check_issuer_url(&self.issuer, false, false) {
+        if let Err(e) = check_issuer_url(&self.issuer, allow_loopback, false) {
             return err(C::IssuerInvalid, e);
         }
         let n = raw
             .as_ref()
             .map(|r| r.n_sources)
             .unwrap_or(self.keys.is_some() as usize);
-        if let Err(e) = check_key_source(self.keys.as_ref(), n) {
+        if let Err(e) = check_key_source(self.keys.as_ref(), n, allow_loopback) {
             return err(C::KeysMissing, e);
         }
         if let Err(e) = check_algorithms(&self.algorithms) {
@@ -530,6 +548,12 @@ pub struct IdJagVerifierConfig {
     pub max_lifetime: i64,
     pub key_cache_ttl: i64,
     pub key_refetch_interval: i64,
+    /// **Development only** (D-I7, default false). Registration issuers and their `jwks_uri` /
+    /// discovery-derived key URLs may also be `http://localhost`, `http://127.0.0.1` or
+    /// `http://[::1]` (local test IdPs), and the default fetcher
+    /// (`ReqwestFetcher::loopback` with the `reqwest` feature) GETs those over http. Any other
+    /// http URL is still refused. Never enable it in production.
+    pub allow_loopback: bool,
 }
 
 impl IdJagVerifierConfig {
@@ -544,6 +568,7 @@ impl IdJagVerifierConfig {
             max_lifetime: 300,
             key_cache_ttl: 300,
             key_refetch_interval: 30,
+            allow_loopback: false,
         }
     }
 
@@ -562,6 +587,7 @@ impl IdJagVerifierConfig {
             "max_lifetime",
             "key_cache_ttl",
             "key_refetch_interval",
+            "allow_loopback",
         ];
         if let Some(k) = o.keys().find(|k| !KNOWN.contains(&k.as_str())) {
             return Err(ConfigError::new(
@@ -617,6 +643,7 @@ impl IdJagVerifierConfig {
         };
         c.require_resource = boolean("require_resource", false)?;
         c.single_use = boolean("single_use", true)?;
+        c.allow_loopback = boolean("allow_loopback", false)?;
         Ok(c)
     }
 }
@@ -747,7 +774,10 @@ impl IdJagVerifierBuilder {
     }
     /// Add a registration from its JSON form (errors surface in [`IdJagVerifierBuilder::build`]).
     pub fn registration_json(mut self, v: &Value) -> Self {
-        self.regs.push(IdJagRegistration::from_json(v));
+        self.regs.push(IdJagRegistration::from_json_with(
+            v,
+            self.cfg.allow_loopback,
+        ));
         self
     }
     /// The single-use store (in-memory by default: one process only).
@@ -755,7 +785,8 @@ impl IdJagVerifierBuilder {
         self.replay = Some(s);
         self
     }
-    /// The key fetcher (the `reqwest` fetcher when that feature is on).
+    /// The key fetcher (the `reqwest` fetcher when that feature is on; with
+    /// [`IdJagVerifierConfig::allow_loopback`], its loopback variant).
     pub fn fetcher(mut self, f: Arc<dyn Fetcher>) -> Self {
         self.fetcher = Some(f);
         self
@@ -792,7 +823,7 @@ impl IdJagVerifierBuilder {
         }
         let mut regs = Vec::new();
         for r in self.regs {
-            regs.push(r?.validate_with(None)?);
+            regs.push(r?.validate_with(None, c.allow_loopback)?);
         }
         let pins: Vec<Option<TenantPin>> = regs.iter().map(|r| r.tenant_pin()).collect();
         let entries: Vec<(&str, &str, Option<&TenantPin>)> = regs
@@ -810,8 +841,10 @@ impl IdJagVerifierBuilder {
                     c.key_cache_ttl as f64,
                     c.key_refetch_interval as f64,
                 )
+                .allowing_loopback(c.allow_loopback)
             })
             .collect();
+        let loopback = c.allow_loopback;
         Ok(IdJagVerifier {
             id: NEXT_VERIFIER_ID.fetch_add(1, Ordering::Relaxed),
             cfg: self.cfg,
@@ -820,7 +853,11 @@ impl IdJagVerifierBuilder {
             replay: self
                 .replay
                 .unwrap_or_else(|| Arc::new(MemoryReplayStore::default())),
-            fetcher: self.fetcher.unwrap_or_else(crate::verify::default_fetcher),
+            fetcher: self.fetcher.unwrap_or_else(if loopback {
+                crate::verify::default_loopback_fetcher
+            } else {
+                crate::verify::default_fetcher
+            }),
         })
     }
 }

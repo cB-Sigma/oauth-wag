@@ -1,6 +1,7 @@
 package cimd_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -215,6 +216,10 @@ func TestSafeClientMalformedResponseIsTerminal(t *testing.T) {
 			if err != nil {
 				return
 			}
+			// Answer only after the request has arrived: a server that writes
+			// first races the transport's idle-connection check and yields an
+			// "unsolicited response" error instead of a malformed one.
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
 			_, _ = io.WriteString(conn, "garbage that is not HTTP\r\n\r\n")
 			conn.Close()
 		}

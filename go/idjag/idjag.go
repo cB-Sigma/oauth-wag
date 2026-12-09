@@ -20,6 +20,12 @@
 // without spending the jti, Consume spends it, Verify does both. The
 // behavioural contract is docs/design-idjag.md; spec/vectors/idjag.json is its
 // executable form.
+//
+// Development only: Options.AllowLoopbackHTTP (JSON "allow_loopback", off by
+// default, D-I7) admits mock IdPs at http://localhost, http://127.0.0.1 or
+// http://[::1] (issuer, jwks_uri and discovery); FromConfig then lets the key
+// sources fetch those over http. Every other URL still needs https. Never
+// enable it in production.
 package idjag
 
 import (
@@ -223,7 +229,7 @@ func (r *Registration) clone() Registration {
 }
 
 // validate checks a registration in the contract's order and fills defaults.
-func (r *Registration) validate() error {
+func (r *Registration) validate(allowLoopback bool) error {
 	id := r.ID
 	if id == "" {
 		return cfgErr("policy_invalid", "registration id must be a non-empty string")
@@ -231,7 +237,7 @@ func (r *Registration) validate() error {
 	if r.MultiTenant && r.Tenant == "" {
 		return cfgErr("tenant_required", "registration %s: a multi_tenant registration needs a tenant", id)
 	}
-	if err := wag.CheckURL(r.Issuer, false, false); err != nil {
+	if err := wag.CheckURL(r.Issuer, allowLoopback, false); err != nil {
 		return cfgErr("issuer_invalid", "registration %s: %v", id, err)
 	}
 	if r.Keys == nil {
@@ -292,6 +298,14 @@ type Options struct {
 	ClockSkew time.Duration
 	// MaxLifetime bounds exp - iat (at least 1 s; contract default 300 s).
 	MaxLifetime time.Duration
+	// AllowLoopbackHTTP is a development-only option (D-I7, JSON
+	// "allow_loopback", default false): registration issuers may then also be
+	// http://localhost, http://127.0.0.1 or http://[::1] (local test IdPs).
+	// FromConfig also admits such jwks_uri and discovered key URLs, and sets
+	// keys.RemoteOptions.AllowLoopbackHTTP (never AllowHTTP), so any other
+	// http URL is still refused. With New, give such registrations Keys built
+	// the same way. Never enable it in production.
+	AllowLoopbackHTTP bool
 	// Now overrides the clock (tests).
 	Now func() time.Time
 }
@@ -352,7 +366,7 @@ func New(opt Options, registrations []Registration) (*Verifier, error) {
 	}
 	for i := range registrations {
 		r := registrations[i].clone()
-		if err := r.validate(); err != nil {
+		if err := r.validate(opt.AllowLoopbackHTTP); err != nil {
 			return nil, err
 		}
 		v.regs = append(v.regs, &r)

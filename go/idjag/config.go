@@ -16,7 +16,7 @@ import (
 //
 //	{"issuer": "https://as.example.com", "resources": ["https://mcp.example.com/mcp"],
 //	 "require_resource": false, "single_use": true, "clock_skew": 30, "max_lifetime": 300,
-//	 "key_cache_ttl": 300, "key_refetch_interval": 30}
+//	 "key_cache_ttl": 300, "key_refetch_interval": 30, "allow_loopback": false}
 //
 // and registration objects {"id", "issuer", "jwks" | "jwks_uri" | "discovery",
 // "algorithms", "multi_tenant", "tenant", "aud_tenants", "max_lifetime",
@@ -24,14 +24,16 @@ import (
 // null members, duplicates and trailing data are refused). Errors are
 // *config.Error with the contract's codes, in the contract's order.
 // opt.Replay is required unless single_use is false; opt.HTTPClient fetches
-// keys (default keys.DefaultHTTPClient).
+// keys (default keys.DefaultHTTPClient). "allow_loopback" is development only:
+// see Options.AllowLoopbackHTTP.
 func FromConfig(verifier json.RawMessage, registrations []json.RawMessage, opt config.Options) (*Verifier, error) {
 	v, err := jsonconf.Decode(verifier)
 	if err != nil {
 		return nil, cfgErr("verifier_invalid", "verifier is not a JSON object")
 	}
 	known := map[string]bool{"issuer": true, "resources": true, "require_resource": true, "single_use": true,
-		"clock_skew": true, "max_lifetime": true, "key_cache_ttl": true, "key_refetch_interval": true}
+		"clock_skew": true, "max_lifetime": true, "key_cache_ttl": true, "key_refetch_interval": true,
+		"allow_loopback": true}
 	for _, k := range sortedKeys(v) {
 		if !known[k] {
 			return nil, cfgErr("verifier_invalid", "unknown verifier field %s", k)
@@ -49,6 +51,10 @@ func FromConfig(verifier json.RawMessage, registrations []json.RawMessage, opt c
 		return nil, cfgErr("verifier_invalid", "resources must be a non-empty list of resource identifiers")
 	}
 	singleUse, err := boolField(v, "single_use", true, "verifier_invalid")
+	if err != nil {
+		return nil, err
+	}
+	loopback, err := boolField(v, "allow_loopback", false, "verifier_invalid")
 	if err != nil {
 		return nil, err
 	}
@@ -92,21 +98,22 @@ func FromConfig(verifier json.RawMessage, registrations []json.RawMessage, opt c
 	}
 	var regs []Registration
 	for _, raw := range registrations {
-		r, err := registrationFromJSON(raw, keyOpts{client: client, ttl: cacheTTL, refetch: refetch, opt: opt})
+		r, err := registrationFromJSON(raw, keyOpts{client: client, ttl: cacheTTL, refetch: refetch, opt: opt, loopback: loopback})
 		if err != nil {
 			return nil, err
 		}
 		regs = append(regs, *r)
 	}
 	return New(Options{
-		Issuer:          issuer,
-		Resources:       resources,
-		RequireResource: reqRes,
-		DisableReplay:   !singleUse,
-		Replay:          opt.Replay,
-		ClockSkew:       jsonconf.Secs(skew),
-		MaxLifetime:     jsonconf.Secs(maxLife),
-		Now:             opt.Now,
+		Issuer:            issuer,
+		Resources:         resources,
+		RequireResource:   reqRes,
+		DisableReplay:     !singleUse,
+		Replay:            opt.Replay,
+		ClockSkew:         jsonconf.Secs(skew),
+		MaxLifetime:       jsonconf.Secs(maxLife),
+		Now:               opt.Now,
+		AllowLoopbackHTTP: loopback,
 	}, regs)
 }
 
@@ -114,6 +121,7 @@ type keyOpts struct {
 	client       *http.Client
 	ttl, refetch int64
 	opt          config.Options
+	loopback     bool // allow_loopback (development only)
 }
 
 func boolField(m map[string]any, k string, def bool, code string) (bool, error) {
@@ -175,7 +183,7 @@ func registrationFromJSON(raw json.RawMessage, ko keyOpts) (*Registration, error
 	}
 	// issuer_invalid
 	r.Issuer, _ = o["issuer"].(string)
-	if err := wag.CheckURL(r.Issuer, false, false); err != nil {
+	if err := wag.CheckURL(r.Issuer, ko.loopback, false); err != nil {
 		return nil, cfgErr("issuer_invalid", "registration %s: %v", id, err)
 	}
 	// keys_missing
@@ -255,10 +263,11 @@ func keySource(o map[string]any, issuer, id string, ko keyOpts) (keys.Source, er
 		return src, nil
 	}
 	ro := keys.RemoteOptions{Issuer: issuer, HTTPClient: ko.client, Now: ko.opt.Now,
-		RefreshInterval: jsonconf.Secs(ko.ttl), MinRefetchInterval: jsonconf.Secs(ko.refetch)}
+		RefreshInterval: jsonconf.Secs(ko.ttl), MinRefetchInterval: jsonconf.Secs(ko.refetch),
+		AllowLoopbackHTTP: ko.loopback}
 	if hasURI {
 		u, _ := uri.(string)
-		if wag.CheckURL(u, false, true) != nil {
+		if wag.CheckURL(u, ko.loopback, true) != nil {
 			return nil, cfgErr("keys_missing", "registration %s: jwks_uri is not an https URL", id)
 		}
 		ro.JWKSURI = u

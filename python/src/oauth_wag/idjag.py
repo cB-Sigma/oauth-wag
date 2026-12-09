@@ -19,6 +19,11 @@ The parser, key sources, clock rules, replay key and error model are WAG's
 (:mod:`oauth_wag`); failures are :class:`~oauth_wag.WagError` with the reason table
 :data:`~oauth_wag.IDJAG_REASONS`. ``check`` verifies without spending the ``jti``;
 ``consume`` spends it; ``verify`` does both.
+
+Development only: the verifier setting ``allow_loopback`` (off by default, D-I7)
+admits mock IdPs at ``http://localhost``, ``http://127.0.0.1`` or ``http://[::1]``
+(issuer, ``jwks_uri`` and discovery) and lets the default fetchers GET them over
+http. Every other URL still needs https. Never enable it in production.
 """
 
 from __future__ import annotations
@@ -49,7 +54,15 @@ from ._jose import (
     parse_compact,
     verify_signature,
 )
-from ._keys import AsyncFetcher, Fetcher, KeySource, default_async_fetcher, default_fetcher
+from ._keys import (
+    AsyncFetcher,
+    Fetcher,
+    KeySource,
+    default_async_fetcher,
+    default_fetcher,
+    loopback_async_fetcher,
+    loopback_fetcher,
+)
 from ._metadata import IDJAG_GRANT_PROFILE
 from ._sign import MAX_TTL
 from ._verify import (
@@ -191,10 +204,14 @@ class IdJagRegistration:
     trust_email: bool = False
     trust_aud_sub: bool = False
     _validated: bool = field(default=False, init=False, repr=False, compare=False)
+    _validated_loopback: bool = field(default=False, init=False, repr=False, compare=False)
 
     @classmethod
-    def from_dict(cls, d: Any) -> IdJagRegistration:
-        """Build from the JSON form used by the test vectors and config files."""
+    def from_dict(cls, d: Any, *, allow_loopback: bool = False) -> IdJagRegistration:
+        """Build from the JSON form used by the test vectors and config files.
+
+        ``allow_loopback``: see :meth:`normalized`.
+        """
         if not isinstance(d, Mapping):
             raise ConfigError("policy_invalid", "registration must be an object")
         allowed = {
@@ -224,25 +241,31 @@ class IdJagRegistration:
             if isinstance(d.get(k), list):
                 d[k] = tuple(d[k])
         d.setdefault("issuer", "")
-        return cls(policy=IdJagPolicy.from_dict(policy) if policy is not None else None, **d).normalized()
+        reg = cls(policy=IdJagPolicy.from_dict(policy) if policy is not None else None, **d)
+        return reg.normalized(allow_loopback=allow_loopback)
 
     @property
     def tenant_pin(self) -> TenantPin | None:
         """The ``tenant`` claim pin of a multi-tenant registration."""
         return TenantPin(TENANT_CLAIM, self.tenant) if self.multi_tenant and self.tenant else None
 
-    def normalized(self) -> IdJagRegistration:
-        """Validate in the documented order. Raises :class:`ConfigError`."""
-        if self._validated:
+    def normalized(self, *, allow_loopback: bool = False) -> IdJagRegistration:
+        """Validate in the documented order. Raises :class:`ConfigError`.
+
+        ``allow_loopback`` (**development only**, the verifier's ``allow_loopback``)
+        also admits an ``http://localhost``, ``http://127.0.0.1`` or ``http://[::1]``
+        issuer and ``jwks_uri``.
+        """
+        if self._validated and (allow_loopback or not self._validated_loopback):
             return self
         rid = self.id
         if self.multi_tenant is True and (not isinstance(self.tenant, str) or not self.tenant):
             raise ConfigError("tenant_required", f"registration {rid}: a multi_tenant registration needs a tenant")
         try:
-            check_issuer_url(self.issuer)
+            check_issuer_url(self.issuer, allow_loopback_http=allow_loopback)
         except ValueError as exc:
             raise ConfigError("issuer_invalid", f"registration {rid}: {exc}") from None
-        check_key_source(rid, self.jwks, self.jwks_uri, self.discovery)
+        check_key_source(rid, self.jwks, self.jwks_uri, self.discovery, allow_loopback=allow_loopback)
         check_algorithms(rid, self.algorithms)
         if self.policy is None:
             raise ConfigError("policy_missing", f"registration {rid}: a policy is required (it may be empty)")
@@ -272,6 +295,7 @@ class IdJagRegistration:
                 raise ConfigError("policy_invalid", f"registration {rid}: policy claims name {claim} without {flag}")
         put(self, "policy", policy)
         put(self, "algorithms", tuple(self.algorithms))
+        put(self, "_validated_loopback", allow_loopback)
         put(self, "_validated", True)
         return self
 
@@ -344,6 +368,11 @@ class IdJagVerifier:
         require_resource: refuse grants without a ``resource`` claim.
         single_use: accept each ``jti`` once (default on, D-I3).
         clock_skew, max_lifetime, key_cache_ttl, key_refetch_interval: as the WAG Verifier.
+        allow_loopback: **development only** (D-I7, off by default). Registration
+            issuers and their ``jwks_uri`` / discovery-derived key URLs may then also
+            be ``http://localhost``, ``http://127.0.0.1`` or ``http://[::1]`` (local
+            test IdPs), and the default fetchers GET those over http, without a proxy.
+            Any other http URL is still refused. Never enable it in production.
         fetcher / async_fetcher / clock: injectable transport and time.
 
     Raises:
@@ -360,6 +389,7 @@ class IdJagVerifier:
     max_lifetime: int = 300
     key_cache_ttl: int = 300
     key_refetch_interval: int = 30
+    allow_loopback: bool = False
     fetcher: Fetcher = default_fetcher
     async_fetcher: AsyncFetcher = default_async_fetcher
     clock: Callable[[], float] = time.time
@@ -382,9 +412,14 @@ class IdJagVerifier:
             raise ConfigError("verifier_invalid", "resources must be a non-empty list of resource identifiers")
         if not isinstance(self.single_use, bool):
             raise ConfigError("verifier_invalid", "single_use must be a boolean")
+        if not isinstance(self.allow_loopback, bool):
+            raise ConfigError("verifier_invalid", "allow_loopback must be a boolean")
         check_common_settings(self)
+        lb = self.allow_loopback
         regs = tuple(
-            r.normalized() if isinstance(r, IdJagRegistration) else IdJagRegistration.from_dict(r)
+            r.normalized(allow_loopback=lb)
+            if isinstance(r, IdJagRegistration)
+            else IdJagRegistration.from_dict(r, allow_loopback=lb)
             for r in self.registrations
         )
         check_unambiguous_pins([(r.id, r.issuer, r.tenant_pin) for r in regs])
@@ -392,7 +427,16 @@ class IdJagVerifier:
         put(self, "resources", tuple(res))
         put(self, "registrations", regs)
         put(self, "_regs", regs)
-        put(self, "_sources", {r.id: KeySource(r, self.key_cache_ttl, self.key_refetch_interval) for r in regs})
+        put(
+            self,
+            "_sources",
+            {r.id: KeySource(r, self.key_cache_ttl, self.key_refetch_interval, allow_loopback=lb) for r in regs},
+        )
+        if lb:  # the default fetchers refuse http; swap in the loopback-only variants
+            if self.fetcher is default_fetcher:
+                put(self, "fetcher", loopback_fetcher)
+            if self.async_fetcher is default_async_fetcher:
+                put(self, "async_fetcher", loopback_async_fetcher)
         put(self, "replay_store", default_replay_store(self.replay_store))
 
     @classmethod
@@ -410,6 +454,7 @@ class IdJagVerifier:
             "max_lifetime",
             "key_cache_ttl",
             "key_refetch_interval",
+            "allow_loopback",
         }
         if set(v) - known:
             raise ConfigError("verifier_invalid", f"unknown verifier fields {sorted(set(v) - known)}")

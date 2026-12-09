@@ -51,26 +51,56 @@ mod reqwest_fetcher {
     #[derive(Clone, Debug)]
     pub struct ReqwestFetcher {
         client: reqwest::Client,
+        /// Plain client for http loopback URLs (development only, see [`ReqwestFetcher::loopback`]).
+        loopback: Option<reqwest::Client>,
+    }
+
+    fn client(https_only: bool) -> Result<reqwest::Client, String> {
+        let b = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .https_only(https_only)
+            .user_agent("oauth-wag");
+        // loopback requests never go through a proxy
+        let b = if https_only { b } else { b.no_proxy() };
+        b.build().map_err(|e| e.to_string())
     }
 
     impl ReqwestFetcher {
+        /// The https-only fetcher.
         pub fn new() -> Result<Self, String> {
-            let client = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(5))
-                .https_only(true)
-                .user_agent("oauth-wag")
-                .build()
-                .map_err(|e| e.to_string())?;
-            Ok(ReqwestFetcher { client })
+            Ok(ReqwestFetcher {
+                client: client(true)?,
+                loopback: None,
+            })
+        }
+
+        /// **Development only** (ID-JAG `allow_loopback`, D-I7): also GETs
+        /// `http://localhost`, `http://127.0.0.1` and `http://[::1]` URLs (without a proxy).
+        /// Every other non-https URL is refused before any network access.
+        pub fn loopback() -> Result<Self, String> {
+            Ok(ReqwestFetcher {
+                client: client(true)?,
+                loopback: Some(client(false)?),
+            })
         }
     }
 
     impl Fetcher for ReqwestFetcher {
         fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
             Box::pin(async move {
-                let mut resp = self
-                    .client
+                let client = if url.starts_with("https://") {
+                    &self.client
+                } else {
+                    match &self.loopback {
+                        Some(c) if check_issuer_url(url, true, false).is_ok() => c,
+                        Some(_) => {
+                            return Err("only https URLs and http loopback URLs are fetched".into())
+                        }
+                        None => return Err("only https URLs are fetched".into()),
+                    }
+                };
+                let mut resp = client
                     .get(url)
                     .header("accept", "application/json")
                     .send()
@@ -123,6 +153,8 @@ pub(crate) struct KeySource {
     jwks_uri: Option<String>,
     cache_ttl: f64,
     refetch_interval: f64,
+    /// ID-JAG development option: a discovery document may name an http loopback jwks_uri.
+    allow_loopback: bool,
     state: Mutex<State>,
     refresh: async_lock::Mutex<()>,
 }
@@ -178,9 +210,16 @@ impl KeySource {
             jwks_uri,
             cache_ttl,
             refetch_interval,
+            allow_loopback: false,
             state: Mutex::new(State::default()),
             refresh: async_lock::Mutex::new(()),
         }
+    }
+
+    /// Admit an http loopback `jwks_uri` from discovery (ID-JAG `allow_loopback`).
+    pub(crate) fn allowing_loopback(mut self, allow: bool) -> Self {
+        self.allow_loopback = allow;
+        self
     }
 
     pub(crate) fn select(
@@ -251,7 +290,7 @@ impl KeySource {
                         );
                     }
                     let u = o.get("jwks_uri").and_then(Value::as_str).unwrap_or("");
-                    check_issuer_url(u, false, true)
+                    check_issuer_url(u, self.allow_loopback, true)
                         .map_err(|_| "discovery document has no https jwks_uri".to_string())?;
                     u.to_string()
                 }

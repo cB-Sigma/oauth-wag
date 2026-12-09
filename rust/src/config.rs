@@ -331,7 +331,7 @@ impl Registration {
         }
         // keys_missing
         let n = if self.claude_tag { 1 } else { n_sources };
-        if let Err(e) = check_key_source(self.keys.as_ref(), n) {
+        if let Err(e) = check_key_source(self.keys.as_ref(), n, false) {
             return err(C::KeysMissing, e);
         }
         // alg_forbidden
@@ -393,7 +393,13 @@ impl Registration {
 }
 
 /// `keys_missing`: exactly one key source (`n` given), and a usable one.
-pub(crate) fn check_key_source(keys: Option<&KeySourceConfig>, n: usize) -> Result<(), String> {
+/// Exactly one usable key source; `allow_loopback` (ID-JAG development option) admits an http
+/// loopback `jwks_uri`.
+pub(crate) fn check_key_source(
+    keys: Option<&KeySourceConfig>,
+    n: usize,
+    allow_loopback: bool,
+) -> Result<(), String> {
     match (keys, n) {
         (Some(KeySourceConfig::Jwks(j)), 1) => match parse_jwks(j) {
             Ok(keys) if !keys.is_empty() => Ok(()),
@@ -401,7 +407,7 @@ pub(crate) fn check_key_source(keys: Option<&KeySourceConfig>, n: usize) -> Resu
             Err(e) => Err(e),
         },
         (Some(KeySourceConfig::JwksUri(u)), 1) => {
-            check_issuer_url(u, false, true).map_err(|e| format!("jwks_uri: {e}"))
+            check_issuer_url(u, allow_loopback, true).map_err(|e| format!("jwks_uri: {e}"))
         }
         (Some(_), 1) => Ok(()),
         _ => Err("set exactly one of jwks, jwks_uri, discovery".into()),
