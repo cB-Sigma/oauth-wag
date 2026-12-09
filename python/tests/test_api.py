@@ -237,7 +237,7 @@ def test_redis_stores(key: SigningKey) -> None:
     with pytest.raises(WagError, match="replay"):
         v.verify(tok)
     ttl = client.ttl(
-        replay_key(WIP, None, json.loads(__import__("base64").urlsafe_b64decode(tok.split(".")[1] + "==="))["jti"])
+        replay_key(WIP, None, None, json.loads(__import__("base64").urlsafe_b64decode(tok.split(".")[1] + "==="))["jti"])
     )
     assert 0 < ttl <= 90
 
