@@ -2,7 +2,7 @@
 name = "oauth-wag"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.88"
 description = "Verify and sign Workload Authorization Grants (WAG): the OAuth jwt-bearer profile that gives each AI agent its own short-lived identity."
 license = "Apache-2.0"
 authors = ["Abhinav Gautam"]

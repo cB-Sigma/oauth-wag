@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.82"]
+        toolchain: [stable, "1.88"]
     services:
       redis:
         image: redis:7-alpine
