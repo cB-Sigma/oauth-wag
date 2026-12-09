@@ -290,3 +290,59 @@ def test_async_lock_works_across_event_loops(key: SigningKey) -> None:
             await asyncio.gather(*(v.averify(t) for t in toks))
 
         asyncio.run(burst())
+
+
+def test_verifier_is_frozen_and_checks_store(key: SigningKey) -> None:
+    import dataclasses
+
+    v = make_verifier(key)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        v.clock_skew = 10**9  # type: ignore[misc]
+
+    class AsyncOnly:
+        async def ainsert_if_absent(self, key: str, ttl: int) -> bool:
+            return True
+
+    av = make_verifier(key, replay_store=AsyncOnly())
+    with pytest.raises(TypeError):
+        av.verify(sign(key, issuer=WIP, subject="agent/1", audience=AS))
+    assert asyncio.run(av.averify(sign(key, issuer=WIP, subject="agent/1", audience=AS)))
+    with pytest.raises(ConfigError):
+        make_verifier(key, replay_store=object())
+    with pytest.raises(ConfigError):
+        Verifier.from_config({}, [])
+    with pytest.raises(ConfigError):
+        Registration.from_dict({"issuer": WIP})
+
+
+def test_loopback_and_query_rules() -> None:
+    from oauth_wag._config import check_issuer_url
+
+    for ok in ("http://[::1]", "http://[::1]:8000", "http://localhost:3000", "http://127.0.0.1"):
+        check_issuer_url(ok, allow_loopback_http=True)
+    for bad in ("http://example.com", "http://localhost.evil.example"):
+        with pytest.raises(ValueError):
+            check_issuer_url(bad, allow_loopback_http=True)
+    check_issuer_url("https://idp.example/jwks?v=2", allow_query=True)
+    with pytest.raises(ValueError):
+        check_issuer_url("https://idp.example/x?v=2")
+
+
+def test_slow_key_endpoint_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    import oauth_wag._keys as keys
+
+    def slow(url: str, deadline: float) -> HttpResponse:
+        time.sleep(3)
+        return HttpResponse(200, b"{}")
+
+    monkeypatch.setattr(keys, "FETCH_TIMEOUT", 0.5)
+    monkeypatch.setattr(keys, "_fetch_blocking", slow)
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError):
+        keys.default_fetcher("https://idp.example/jwks")
+    assert time.monotonic() - t0 < 2
+
+
+def test_metadata_keeps_string_values() -> None:
+    md = authorization_server_metadata(AS, AS + "/token", {"grant_types_supported": "authorization_code"})
+    assert md["grant_types_supported"] == ["authorization_code", "urn:ietf:params:oauth:grant-type:jwt-bearer"]

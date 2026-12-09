@@ -100,13 +100,18 @@ def _depth_ok(text: str) -> bool:
     return True
 
 
+def _noncharacter(cp: int) -> bool:
+    """Unicode noncharacters, which I-JSON (RFC 7493 2.1) forbids."""
+    return 0xFDD0 <= cp <= 0xFDEF or (cp & 0xFFFE) == 0xFFFE
+
+
 def _well_formed(value: Any) -> bool:
     """No lone UTF-16 surrogates in any string or member name; every number finite as a double."""
     stack = [value]
     while stack:
         v = stack.pop()
         if isinstance(v, str):
-            if any(0xD800 <= ord(c) <= 0xDFFF for c in v):
+            if any(0xD800 <= ord(c) <= 0xDFFF or _noncharacter(ord(c)) for c in v):
                 return False
         elif isinstance(v, (int, float)) and not isinstance(v, bool):
             try:

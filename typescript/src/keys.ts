@@ -49,11 +49,11 @@ export const defaultFetcher: Fetcher = async (url) => {
   return { status: 200, body };
 };
 
-/** OIDC: append to the issuer (one trailing slash removed). RFC 8414: insert before the path. */
+/** OIDC: append to the issuer; RFC 8414: insert before the path. One terminating "/" is removed. */
 export function discoveryUrl(issuer: string, kind: "openid" | "oauth"): string {
   if (kind === "openid") return (issuer.endsWith("/") ? issuer.slice(0, -1) : issuer) + "/.well-known/openid-configuration";
   const u = new URL(issuer);
-  const path = u.pathname === "/" ? "" : u.pathname;
+  const path = u.pathname.endsWith("/") ? u.pathname.slice(0, -1) : u.pathname; // RFC 8414 3.1
   return `${u.protocol}//${u.host}/.well-known/oauth-authorization-server${path}`;
 }
 
@@ -110,7 +110,7 @@ export class KeySource {
         const d = doc as Record<string, unknown>;
         if (d.issuer !== this.reg.issuer) throw new Unavailable("discovery document issuer does not match the registration");
         try {
-          checkIssuerUrl(d.jwks_uri, "jwks_uri");
+          checkIssuerUrl(d.jwks_uri, "jwks_uri", false, true);
         } catch {
           throw new Unavailable("discovery document has no https jwks_uri");
         }
@@ -162,6 +162,11 @@ export class KeySource {
     if (this.staticKeys) {
       this.keys = await this.staticKeys;
       return this.found(this.select(kid, alg), kid);
+    }
+    // Fresh keys that know this kid: never wait for a refresh in progress.
+    if (this.keys !== undefined && !this.stale(now)) {
+      const cands = this.select(kid, alg);
+      if (cands !== undefined) return this.found(cands, kid);
     }
     // Serialize refreshes so concurrent requests share one fetch.
     const run = this.queue.then(async () => {

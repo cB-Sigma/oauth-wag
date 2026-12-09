@@ -28,13 +28,11 @@ IssueFn = Callable[[VerifiedGrant], "Mapping[str, Any] | Awaitable[Mapping[str, 
 
 
 def well_known_path(prefix: str, url: str) -> str:
-    """RFC 8414 / RFC 9728 location: ``/.well-known/<prefix>`` followed by the URL's path.
-
-    Only a path consisting of a single ``/`` is dropped; any other trailing slash is kept.
-    """
+    """RFC 8414 / RFC 9728 location: ``/.well-known/<prefix>`` followed by the URL's path,
+    with one terminating ``/`` removed (RFC 8414 3.1, RFC 9728 3.1)."""
     path = urlsplit(url).path
-    if path == "/":
-        path = ""
+    if path.endswith("/"):
+        path = path[:-1]
     return f"/.well-known/{prefix}{path}"
 
 

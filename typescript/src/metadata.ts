@@ -7,7 +7,7 @@ export const WAG_GRANT_PROFILE = "urn:ietf:params:oauth:grant-profile:wag";
 export const WAG_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:wag";
 
 const append = (values: unknown, item: string): unknown[] => {
-  const out = Array.isArray(values) ? [...values] : [];
+  const out = typeof values === "string" ? [values] : Array.isArray(values) ? [...values] : [];
   if (!out.includes(item)) out.push(item);
   return out;
 };

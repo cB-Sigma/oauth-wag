@@ -151,7 +151,7 @@ def test_callback_failures_become_server_error() -> None:
     assert r.status_code == 500 and r.json()["error"] == "server_error"
     assert (
         well_known_path("oauth-protected-resource", "https://a.example/mcp/")
-        == "/.well-known/oauth-protected-resource/mcp/"
+        == "/.well-known/oauth-protected-resource/mcp"
     )
     assert well_known_path("oauth-protected-resource", "https://a.example/") == "/.well-known/oauth-protected-resource"
     priv = {"keys": [{"kty": "EC", "d": "secret", "x": "1", "y": "2", "crv": "P-256"}]}
