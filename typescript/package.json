@@ -12,6 +12,8 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./idjag": { "types": "./dist/idjag.d.ts", "default": "./dist/idjag.js" },
+    "./cimd": { "types": "./dist/cimd.d.ts", "default": "./dist/cimd.js" },
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",

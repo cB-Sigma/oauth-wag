@@ -247,7 +247,7 @@ impl VerifierBuilder {
 }
 
 #[cfg(feature = "reqwest")]
-fn default_fetcher() -> Arc<dyn Fetcher> {
+pub(crate) fn default_fetcher() -> Arc<dyn Fetcher> {
     match crate::keys::ReqwestFetcher::new() {
         Ok(f) => Arc::new(f),
         Err(_) => Arc::new(NoFetcher),
@@ -255,7 +255,7 @@ fn default_fetcher() -> Arc<dyn Fetcher> {
 }
 
 #[cfg(not(feature = "reqwest"))]
-fn default_fetcher() -> Arc<dyn Fetcher> {
+pub(crate) fn default_fetcher() -> Arc<dyn Fetcher> {
     Arc::new(NoFetcher)
 }
 

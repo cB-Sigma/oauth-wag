@@ -39,7 +39,7 @@ export function authorizationServerMetadata(
 ): Record<string, unknown> {
   checkIssuerUrl(issuer, "issuer", true);
   checkIssuerUrl(tokenEndpoint, "token_endpoint", true);
-  const profiles = opts.profiles ?? ["wag"];
+  const profiles: readonly GrantProfile[] = opts.profiles ?? ["wag"];
   if (!Array.isArray(profiles) || profiles.length === 0) throw new Error("profiles must be a non-empty list of \"wag\" and/or \"idjag\"");
   for (const p of profiles) {
     if (!Object.prototype.hasOwnProperty.call(GRANT_PROFILES, p)) throw new Error(`unknown profile ${JSON.stringify(p)}; expected "wag" or "idjag"`);
@@ -55,7 +55,7 @@ export function authorizationServerMetadata(
     grant_types_supported: append(base.grant_types_supported, JWT_BEARER),
   };
   let granted: unknown = base.authorization_grant_profiles_supported;
-  for (const p of profiles) granted = append(granted, GRANT_PROFILES[p]);
+  for (const p of profiles) granted = append(granted, GRANT_PROFILES[p as GrantProfile]);
   doc.authorization_grant_profiles_supported = granted;
   // WAG token requests carry no client authentication (draft section 5).
   if (profiles.includes("wag")) doc.token_endpoint_auth_methods_supported = append(base.token_endpoint_auth_methods_supported, "none");

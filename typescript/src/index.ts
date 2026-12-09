@@ -5,8 +5,8 @@
  * @packageDocumentation
  */
 
-export { REASONS, WagError, ConfigError, SignError } from "./errors.js";
-export type { Actor, OAuthError, Reason, ConfigErrorCode } from "./errors.js";
+export { REASONS, IDJAG_REASONS, CIMD_REASONS, WagError, ConfigError, SignError } from "./errors.js";
+export type { Actor, AnyReason, CimdReason, IdJagReason, OAuthError, Reason, ConfigErrorCode, WagErrorOptions } from "./errors.js";
 export { CLAUDE_TAG_ISSUER, claudeTag } from "./config.js";
 export type { Policy, Registration, TenantPin } from "./config.js";
 export { SigningKey, SUPPORTED_ALGS } from "./jose.js";
@@ -22,9 +22,11 @@ export type { SignOptions } from "./sign.js";
 export {
   JWT_BEARER,
   WAG_GRANT_PROFILE,
+  IDJAG_GRANT_PROFILE,
   WAG_TOKEN_TYPE,
   authorizationServerMetadata,
   protectedResourceMetadata,
 } from "./metadata.js";
+export type { AuthorizationServerMetadataOptions, GrantProfile } from "./metadata.js";
 export { parseTokenRequest, errorResponse, tokenHandler, TokenRequestError } from "./token-endpoint.js";
 export type { TokenRequest, IssueFn, TokenHandlerOptions } from "./token-endpoint.js";

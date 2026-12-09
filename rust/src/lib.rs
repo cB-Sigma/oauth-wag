@@ -29,6 +29,7 @@
 mod b64;
 mod config;
 mod errors;
+pub mod idjag;
 mod jose;
 mod json;
 mod keys;
@@ -41,14 +42,14 @@ pub use config::{
     policy_from_json, KeySourceConfig, Policy, PolicyCheck, Registration, TenantPin,
     CLAUDE_TAG_ISSUER, CLAUDE_TAG_JWKS_URI,
 };
-pub use errors::{Actor, ArgumentError, ConfigError, ConfigErrorCode, Reason, WagError};
+pub use errors::{Actor, ArgumentError, ConfigError, ConfigErrorCode, Profile, Reason, WagError};
 pub use jose::{parse_jwks, PublicKey, SigningKey, SUPPORTED_ALGS};
 #[cfg(feature = "reqwest")]
 pub use keys::ReqwestFetcher;
 pub use keys::{discovery_url, BoxFuture, Fetcher, HttpResponse, NoFetcher, MAX_DOCUMENT_BYTES};
 pub use metadata::{
-    authorization_server_metadata, protected_resource_metadata, JWT_BEARER, WAG_GRANT_PROFILE,
-    WAG_TOKEN_TYPE,
+    authorization_server_metadata, authorization_server_metadata_for, protected_resource_metadata,
+    IDJAG_GRANT_PROFILE, JWT_BEARER, WAG_GRANT_PROFILE, WAG_TOKEN_TYPE,
 };
 #[cfg(feature = "redis")]
 pub use replay::RedisReplayStore;
