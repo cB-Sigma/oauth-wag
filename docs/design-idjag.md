@@ -55,6 +55,7 @@ The WAG verifier settings (design.md §3) with these differences:
 | `resources` | required | Resource identifiers this RAS governs (exact strings). Every `resource` in a grant must be one of them. |
 | `require_resource` | false | Refuse grants with no `resource` claim. |
 | `single_use` | true | Accept each `jti` once (§4.4.4 makes this MAY; on by default, D-I3). |
+| `allow_loopback` | false | **Development only.** Registration issuers and their `jwks_uri` / discovery URLs may then also be `http://localhost`, `http://127.0.0.1` or `http://[::1]` (optional port and path), for local test IdPs. Everything else still needs https; never enable it in production (D-I7). |
 | `max_lifetime` | 300 s | Maximum `exp - iat`. A registration may override. |
 | `clock_skew`, `key_cache_ttl`, `key_refetch_interval` | as WAG | |
 
@@ -267,6 +268,11 @@ helper takes the set of profiles. It never lists trusted issuers (§9.7).
 * **D-I4 Issuer-only policies allowed** (unlike WAG D3): the IdP decided, the
   client is authenticated, and the person is named.
 * **D-I5 No `token_endpoint` audience.** §4.4.1 names the RAS issuer only.
+* **D-I7 Loopback IdPs only by explicit opt-in.** Local conformance runs use mock
+  IdPs at `http://127.0.0.1:port`. `allow_loopback` admits exactly the loopback
+  hosts over http for registration issuers and key URLs, off by default, with
+  the same host rule as the AS's own loopback issuer (design.md URL grammar);
+  a non-loopback `http` issuer stays `issuer_invalid` even with it on.
 * **D-I6 Packaging.** `idjag` and `cimd` ship inside the existing `oauth-wag`
   packages as sibling modules (`oauth_wag.idjag`, `oauth-wag/idjag`,
   `oauth_wag::idjag`, `github.com/cB-Sigma/oauth-wag/go/idjag`) sharing the

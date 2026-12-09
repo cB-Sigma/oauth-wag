@@ -1976,6 +1976,230 @@
       ]
     },
     {
+      "id": "accept-loopback-issuer-opt-in",
+      "description": "allow_loopback admits an http loopback IdP issuer (development).",
+      "tags": [
+        "accept",
+        "loopback"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://127.0.0.1:8443",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjg0NDMiLCJzdWIiOiIwMHUxYTJiM2M0ZDVlNmY3IiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImNsaWVudF9pZCI6Imh0dHBzOi8vY2xpZW50LmV4YW1wbGUuY29tL2NsaWVudC5qc29uIiwianRpIjoiOWYxYzZhMmUtNGI3ZC00ZTBhLThjM2YtMmQ1YjdlOWExYzQwIiwiaWF0IjoxNzg1MjcxNjkwLCJleHAiOjE3ODUyNzE5OTAsInJlc291cmNlIjoiaHR0cHM6Ly9tY3AuZXhhbXBsZS5jb20vbWNwIiwic2NvcGUiOiJ0aWNrZXRzOnJlYWQgY29tbWVudHM6d3JpdGUiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.QiqEncudmgSnHRustTVAGfn9_VCuyfF4E9V8zQuZ8Pjw-z3QUu6AmIUdb_pl4d8cYnqA5akHqZNbbIB2e7HmcsIru7pdAVMhzmOHQnGIqAljrAvAMwSs3NR9fx5vNdmp8M_gHO-TD0i7y52Q8W8cjyBNEdxad2APi8JauQoSzkXdl_sBbBvpzwvOB5aG_OZpB8-V4B-pAW-k5q2N1p75xOMHFln8PSQbsl9mhlUhFWPMHWfYT0O_bIz-Gtn0tTR4AcVr7JRuBwLLlfiYLMo23qgSXl8fO5xjhQQU3vMc-47-NY5hTquRDVSQ05wZgEW-i0CmqowXS68CC-4eSTbw6A",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "http://127.0.0.1:8443",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-loopback-jwks-uri-opt-in",
+      "description": "allow_loopback admits an http loopback jwks_uri.",
+      "tags": [
+        "accept",
+        "loopback"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://127.0.0.1:8443",
+          "policy": {},
+          "jwks_uri": "http://localhost:8443/jwks"
+        }
+      ],
+      "http": {
+        "http://localhost:8443/jwks": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "RSA",
+                  "kid": "wip-rs256-1",
+                  "alg": "RS256",
+                  "use": "sig",
+                  "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                  "e": "AQAB"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjg0NDMiLCJzdWIiOiIwMHUxYTJiM2M0ZDVlNmY3IiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImNsaWVudF9pZCI6Imh0dHBzOi8vY2xpZW50LmV4YW1wbGUuY29tL2NsaWVudC5qc29uIiwianRpIjoiOWYxYzZhMmUtNGI3ZC00ZTBhLThjM2YtMmQ1YjdlOWExYzQwIiwiaWF0IjoxNzg1MjcxNjkwLCJleHAiOjE3ODUyNzE5OTAsInJlc291cmNlIjoiaHR0cHM6Ly9tY3AuZXhhbXBsZS5jb20vbWNwIiwic2NvcGUiOiJ0aWNrZXRzOnJlYWQgY29tbWVudHM6d3JpdGUiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.QiqEncudmgSnHRustTVAGfn9_VCuyfF4E9V8zQuZ8Pjw-z3QUu6AmIUdb_pl4d8cYnqA5akHqZNbbIB2e7HmcsIru7pdAVMhzmOHQnGIqAljrAvAMwSs3NR9fx5vNdmp8M_gHO-TD0i7y52Q8W8cjyBNEdxad2APi8JauQoSzkXdl_sBbBvpzwvOB5aG_OZpB8-V4B-pAW-k5q2N1p75xOMHFln8PSQbsl9mhlUhFWPMHWfYT0O_bIz-Gtn0tTR4AcVr7JRuBwLLlfiYLMo23qgSXl8fO5xjhQQU3vMc-47-NY5hTquRDVSQ05wZgEW-i0CmqowXS68CC-4eSTbw6A",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "http://127.0.0.1:8443",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-loopback-discovery-opt-in",
+      "description": "allow_loopback admits RFC 8414 discovery on an http loopback issuer.",
+      "tags": [
+        "accept",
+        "loopback"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://127.0.0.1:8443",
+          "policy": {},
+          "discovery": "oauth"
+        }
+      ],
+      "http": {
+        "http://127.0.0.1:8443/.well-known/oauth-authorization-server": [
+          {
+            "status": 200,
+            "json": {
+              "issuer": "http://127.0.0.1:8443",
+              "jwks_uri": "http://127.0.0.1:8443/jwks"
+            }
+          }
+        ],
+        "http://127.0.0.1:8443/jwks": [
+          {
+            "status": 200,
+            "json": {
+              "keys": [
+                {
+                  "kty": "RSA",
+                  "kid": "wip-rs256-1",
+                  "alg": "RS256",
+                  "use": "sig",
+                  "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                  "e": "AQAB"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwOi8vMTI3LjAuMC4xOjg0NDMiLCJzdWIiOiIwMHUxYTJiM2M0ZDVlNmY3IiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImNsaWVudF9pZCI6Imh0dHBzOi8vY2xpZW50LmV4YW1wbGUuY29tL2NsaWVudC5qc29uIiwianRpIjoiOWYxYzZhMmUtNGI3ZC00ZTBhLThjM2YtMmQ1YjdlOWExYzQwIiwiaWF0IjoxNzg1MjcxNjkwLCJleHAiOjE3ODUyNzE5OTAsInJlc291cmNlIjoiaHR0cHM6Ly9tY3AuZXhhbXBsZS5jb20vbWNwIiwic2NvcGUiOiJ0aWNrZXRzOnJlYWQgY29tbWVudHM6d3JpdGUiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.QiqEncudmgSnHRustTVAGfn9_VCuyfF4E9V8zQuZ8Pjw-z3QUu6AmIUdb_pl4d8cYnqA5akHqZNbbIB2e7HmcsIru7pdAVMhzmOHQnGIqAljrAvAMwSs3NR9fx5vNdmp8M_gHO-TD0i7y52Q8W8cjyBNEdxad2APi8JauQoSzkXdl_sBbBvpzwvOB5aG_OZpB8-V4B-pAW-k5q2N1p75xOMHFln8PSQbsl9mhlUhFWPMHWfYT0O_bIz-Gtn0tTR4AcVr7JRuBwLLlfiYLMo23qgSXl8fO5xjhQQU3vMc-47-NY5hTquRDVSQ05wZgEW-i0CmqowXS68CC-4eSTbw6A",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "http://127.0.0.1:8443",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "accept-nbf",
       "description": "nbf in the past is fine.",
       "tags": [
@@ -7104,6 +7328,270 @@
       ],
       "http": {},
       "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-loopback-issuer-default",
+      "description": "An http loopback issuer is refused by default.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://127.0.0.1:8443",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-loopback-jwks-uri-default",
+      "description": "An http loopback jwks_uri is refused by default.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "policy": {},
+          "jwks_uri": "http://localhost:8443/jwks"
+        }
+      ],
+      "http": {},
+      "expect_config_error": "keys_missing"
+    },
+    {
+      "id": "config-loopback-opt-in-public-http",
+      "description": "allow_loopback does not admit a non-loopback http issuer.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-loopback-opt-in-public-http-jwks",
+      "description": "allow_loopback does not admit a non-loopback http jwks_uri.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "policy": {},
+          "jwks_uri": "http://idp.example.com/jwks"
+        }
+      ],
+      "http": {},
+      "expect_config_error": "keys_missing"
+    },
+    {
+      "id": "config-loopback-lookalike",
+      "description": "Only the exact loopback hosts: 127.0.0.1.nip.io is not loopback.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": true
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "http://127.0.0.1.nip.io",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "expect_config_error": "issuer_invalid"
+    },
+    {
+      "id": "config-allow-loopback-string",
+      "description": "allow_loopback must be a boolean.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30,
+        "allow_loopback": "yes"
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "expect_config_error": "verifier_invalid"
     },
     {
       "id": "config-ambiguous",

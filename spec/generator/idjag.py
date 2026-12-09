@@ -247,6 +247,18 @@ def build_cases() -> None:
          step(good, ok()), registrations=[reg(jwks=None, discovery="oauth")],
          http={IDP + "/.well-known/oauth-authorization-server": [g.resp({"issuer": IDP, "jwks_uri": IDP_JWKS})],
                IDP_JWKS: [g.resp(g.jwks(RS))]}, tags=("accept", "keys"))
+    lo, lo_jwks = "http://127.0.0.1:8443", "http://localhost:8443/jwks"
+    case("accept-loopback-issuer-opt-in", "allow_loopback admits an http loopback IdP issuer (development).",
+         step(tok(claims(iss=lo)), ok(issuer=lo)), registrations=[reg(issuer=lo)],
+         verifier_=verifier(allow_loopback=True), tags=("accept", "loopback"))
+    case("accept-loopback-jwks-uri-opt-in", "allow_loopback admits an http loopback jwks_uri.",
+         step(tok(claims(iss=lo)), ok(issuer=lo)), registrations=[reg(issuer=lo, jwks=None, jwks_uri=lo_jwks)],
+         verifier_=verifier(allow_loopback=True), http={lo_jwks: [g.resp(g.jwks(RS))]}, tags=("accept", "loopback"))
+    case("accept-loopback-discovery-opt-in", "allow_loopback admits RFC 8414 discovery on an http loopback issuer.",
+         step(tok(claims(iss=lo)), ok(issuer=lo)), registrations=[reg(issuer=lo, jwks=None, discovery="oauth")],
+         verifier_=verifier(allow_loopback=True),
+         http={lo + "/.well-known/oauth-authorization-server": [g.resp({"issuer": lo, "jwks_uri": lo + "/jwks"})],
+               lo + "/jwks": [g.resp(g.jwks(RS))]}, tags=("accept", "loopback"))
     case("accept-nbf", "nbf in the past is fine.", step(tok(claims(nbf=g.NOW - 5)), ok()), tags=("accept", "time"))
 
     # ---- replay ---------------------------------------------------------------
@@ -436,6 +448,19 @@ def build_cases() -> None:
     config_case("config-scopes-empty", "An empty scopes list.", [reg(policy={"scopes": []})], "policy_invalid")
     config_case("config-claims-empty-list", "A policy claim with no allowed values.",
                 [reg(policy={"claims": {"groups": []}})], "policy_invalid")
+    config_case("config-loopback-issuer-default", "An http loopback issuer is refused by default.",
+                [reg(issuer="http://127.0.0.1:8443")], "issuer_invalid")
+    config_case("config-loopback-jwks-uri-default", "An http loopback jwks_uri is refused by default.",
+                [reg(jwks=None, jwks_uri="http://localhost:8443/jwks")], "keys_missing")
+    config_case("config-loopback-opt-in-public-http", "allow_loopback does not admit a non-loopback http issuer.",
+                [reg(issuer="http://idp.example.com")], "issuer_invalid", verifier_=verifier(allow_loopback=True))
+    config_case("config-loopback-opt-in-public-http-jwks", "allow_loopback does not admit a non-loopback http jwks_uri.",
+                [reg(jwks=None, jwks_uri="http://idp.example.com/jwks")], "keys_missing",
+                verifier_=verifier(allow_loopback=True))
+    config_case("config-loopback-lookalike", "Only the exact loopback hosts: 127.0.0.1.nip.io is not loopback.",
+                [reg(issuer="http://127.0.0.1.nip.io")], "issuer_invalid", verifier_=verifier(allow_loopback=True))
+    config_case("config-allow-loopback-string", "allow_loopback must be a boolean.", [reg()], "verifier_invalid",
+                verifier_=verifier(allow_loopback="yes"))
     config_case("config-ambiguous", "Two unpinned registrations for one issuer.",
                 [reg(id="a"), reg(id="b")], "issuer_ambiguous")
     config_case("config-ambiguous-same-tenant", "Two registrations pinning the same tenant.",
