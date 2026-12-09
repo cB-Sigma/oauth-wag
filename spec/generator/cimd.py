@@ -46,6 +46,7 @@ def settings(**over: Any) -> dict[str, Any]:
         "max_document_bytes": 5120,
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
+        "min_fetch_interval": 10,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": False,
@@ -123,6 +124,7 @@ def client_id_cases() -> list[dict[str, Any]]:
     c("https://App.Example.com/client", "ok", "Host comparison for the allow-list ignores case.",
       allowed_hosts=["app.example.com"])
     c(g.AS + "/client", "ok", "Same host as the AS is fine.")
+    c(g.TOKEN_ENDPOINT, "client_id_confusable", "Equal to the AS's token endpoint (§10.1).")
     c("https://rs.example.com/api", "client_id_confusable", "Equal to a trusted resource server identifier (§10.1).",
       trusted_identifiers=["https://rs.example.com/api"])
     c("https://as.example.com/x", "client_id_confusable", "Equal to the AS issuer when the issuer has a path.",
@@ -139,12 +141,11 @@ def special_use_cases() -> list[dict[str, Any]]:
                "192.168.1.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.9", "224.0.0.1",
                "239.255.255.250", "240.0.0.1", "255.255.255.255",
                "::", "::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "64:ff9b:1::1", "100::1",
-               "2001::1", "2001:1ff::1", "2001:db8::1", "2002::1", "3fff::1", "5f00::1", "fc00::1", "fdff::1",
-               "fe80::1", "febf::1", "ff02::1"]
+               "::127.0.0.1", "::a00:1", "::ffff:0:7f00:1", "2001::1", "2001:1ff::1", "2001:db8::1", "2002::1", "3fff::1", "5f00::1", "fc00::1", "fdff::1",
+               "fe80::1", "febf::1", "fec0::1", "feff::1", "ff02::1"]
     public = ["1.1.1.1", "8.8.8.8", "93.184.215.14", "100.63.255.255", "100.128.0.0", "172.15.255.255",
               "172.32.0.0", "192.0.1.1", "192.169.0.1", "198.17.255.255", "198.20.0.0", "223.255.255.255",
-              "::ffff:8.8.8.8", "2001:200::1", "2001:4860:4860::8888", "2606:4700:4700::1111", "2a00:1450::1",
-              "fec0::1"]
+              "::ffff:8.8.8.8", "2001:200::1", "2001:4860:4860::8888", "2606:4700:4700::1111", "2a00:1450::1"]
     return [{"ip": ip, "special": True} for ip in special] + [{"ip": ip, "special": False} for ip in public]
 
 
@@ -267,6 +268,11 @@ def document_cases() -> list[dict[str, Any]]:
       doc(jwks=None, jwks_uri="https://10.0.0.5/jwks"), bad("client_metadata_invalid"))
     c("doc-jwks-uri-localhost", "jwks_uri on localhost.", doc(jwks=None, jwks_uri="https://localhost/jwks"),
       bad("client_metadata_invalid"))
+    c("doc-jwks-uri-host-not-allowed", "allowed_hosts also restricts jwks_uri.",
+      doc(jwks=None, jwks_uri="https://internal.corp.example/jwks"), bad("client_metadata_invalid"),
+      allowed_hosts=["app.example.com"])
+    c("doc-jwks-uri-host-allowed", "jwks_uri on an allowed host.", doc(jwks=None, jwks_uri=CLIENT_JWKS),
+      good(jwks_uri=CLIENT_JWKS), allowed_hosts=["app.example.com"])
     c("doc-pkjwt-no-keys", "private_key_jwt without jwks or jwks_uri (§5-11).", doc(jwks=None),
       bad("client_metadata_invalid"))
     c("doc-redirect-uris-string", "redirect_uris must be an array.", doc(redirect_uris="https://app.example.com/cb"),
@@ -275,6 +281,16 @@ def document_cases() -> list[dict[str, Any]]:
       doc(redirect_uris=["https://app.example.com/cb#x"]), bad("client_metadata_invalid"))
     c("doc-redirect-uri-relative", "A relative redirect URI.", doc(redirect_uris=["/cb"]),
       bad("client_metadata_invalid"))
+    c("doc-redirect-javascript", "A javascript: redirect URI.", doc(redirect_uris=["javascript:alert(1)//"]),
+      bad("client_metadata_invalid"))
+    c("doc-redirect-data", "A data: redirect URI.", doc(redirect_uris=["data:text/html,x"]),
+      bad("client_metadata_invalid"))
+    c("doc-redirect-http-public", "http is only for loopback redirect URIs.",
+      doc(redirect_uris=["http://app.example.com/cb"]), bad("client_metadata_invalid"))
+    c("doc-redirect-private-scheme", "A private-use scheme for native apps (RFC 8252 §7.1).",
+      doc(redirect_uris=["com.example.app:/oauth/cb"]), good(redirect_uris=["com.example.app:/oauth/cb"]))
+    c("doc-redirect-localhost", "http on localhost is a loopback redirect URI.",
+      doc(redirect_uris=["http://localhost:8080/cb"]), good(redirect_uris=["http://localhost:8080/cb"]))
     c("doc-grant-types-number", "grant_types must be an array of strings.", doc(grant_types=[1]),
       bad("client_metadata_invalid"))
     c("doc-no-common-grant", "No grant type in common (§6-2).", doc(grant_types=["client_credentials"]),
@@ -390,7 +406,8 @@ def client_assertion_cases() -> list[dict[str, Any]]:
     c("ca-typ-jwt", "typ JWT is accepted for compatibility.", [(form(a(typ="JWT")), ok())])
     c("ca-typ-absent", "typ absent is accepted.", [(form(a(typ=None)), ok())])
     c("ca-aud-token-endpoint", "aud the token endpoint (RFC 7523 §3).", [(form(a(cl(aud=g.TOKEN_ENDPOINT))), ok())])
-    c("ca-aud-array", "aud an array containing the issuer.", [(form(a(cl(aud=["https://x.example", g.AS]))), ok())])
+    c("ca-aud-array", "aud must be a single string (draft-ietf-oauth-rfc7523bis): an array is refused.",
+      [(form(a(cl(aud=[g.AS]))), bad("client_assertion_invalid"))])
     c("ca-no-client-id-param", "The client_id form parameter is optional.", [(form(client_id=None), ok())])
     c("ca-no-iat", "iat is optional; exp within the lifetime bound.", [(form(a(cl(iat=None))), ok())])
     c("ca-jwks-uri", "Keys from the document's jwks_uri.", [(form(), ok())], metadata=meta_uri,

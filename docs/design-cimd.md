@@ -35,6 +35,7 @@ the draft's.
 | `max_document_bytes` | 5120 | §10.11. |
 | `fetch_timeout` | 5 s | |
 | `min_cache_ttl` / `max_cache_ttl` | 300 s / 86400 s | §6.2 bounds. |
+| `min_fetch_interval` | 10 s | Minimum time between fetch attempts for one `client_id` after a failure. |
 | `clock_skew`, `max_assertion_lifetime` | 30 s / 300 s | For client assertions. |
 | `allow_loopback` | false | Development only (§10.7): permits `localhost`/loopback hosts and addresses, and `http` for them. |
 
@@ -55,8 +56,8 @@ noted:
    special-use (§4) — unless `allow_loopback` and it is loopback.
 6. `allowed_hosts`, when set, contains the host → **client_host_not_allowed**
    [`invalid_client`].
-7. Not equal to `issuer` or any `trusted_identifiers` → **client_id_confusable**
-   [`invalid_client`].
+7. Not equal to `issuer`, `token_endpoint` or any `trusted_identifiers` →
+   **client_id_confusable** [`invalid_client`].
 
 ## 4. Special-use addresses (§10.7, RFC 6890)
 
@@ -65,23 +66,33 @@ IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`,
 `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`,
 `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4` (includes `255.255.255.255`).
 
-IPv6: `::/128`, `::1/128`, `::ffff:0:0/96` (checked as the embedded IPv4),
+IPv6: `::/96` (unspecified, loopback and the deprecated IPv4-compatible
+addresses), `::ffff:0:0/96` (checked as the embedded IPv4), `::ffff:0:0:0/96`,
 `64:ff9b::/96`, `64:ff9b:1::/48`, `100::/64`, `2001::/23`, `2001:db8::/32`,
-`2002::/16`, `3fff::/20`, `5f00::/16`, `fc00::/7`, `fe80::/10`, `ff00::/8`.
+`2002::/16`, `3fff::/20`, `5f00::/16`, `fc00::/7`, `fe80::/10`,
+`fec0::/10` (deprecated site-local), `ff00::/8`.
 
 The fetcher resolves the host, refuses the fetch if **any** resolved address is
-special-use, and connects to an address it checked (no second resolution), so
-DNS rebinding cannot swap in an internal address. The same check applies to a
-document's `jwks_uri`.
+special-use, and connects to an address it checked (no second resolution, no
+proxy), so DNS rebinding cannot swap in an internal address. The same check, and
+`allowed_hosts`, apply to a document's `jwks_uri`. With `allow_loopback`, a
+`localhost` name must resolve only to loopback addresses.
 
 ## 5. Fetching (§6, §10.7, §10.11, §11.1)
 
 `GET`, `Accept: application/json`, no cookies or credentials, no redirects
 (a 3xx is an error), status must be 200, at most `max_document_bytes` read (more
-is an error), `fetch_timeout` overall. Failures are **client_metadata_unavailable**
-[`invalid_client`, HTTP 503] for network errors, timeouts and 5xx (transient),
-and **client_metadata_invalid** [`invalid_client`] for everything else
-(terminal).
+is an error), `fetch_timeout` as a hard deadline for the whole exchange: when it
+passes the connection is closed, whatever stage it is in (a server dripping
+bytes cannot hold it open). Failures are **client_metadata_unavailable**
+[`invalid_client`, HTTP 503] for connection errors, timeouts and 5xx
+(transient), and **client_metadata_invalid** [`invalid_client`] for everything
+else, including malformed HTTP (terminal).
+
+Concurrent resolutions of one `client_id` share a single fetch. After a failed
+fetch, the same `client_id` is not fetched again for `min_fetch_interval`
+(default 10 s); requests in between fail with the same reason without a fetch
+(rate limiting, §6.2-5; the failure itself is not cached as a document).
 
 ## 6. Document validation (§4, §4.1, §5, §6)
 
@@ -109,7 +120,11 @@ On the body bytes, in order (reason **client_metadata_invalid**
 7. Selected `private_key_jwt` with neither `jwks` nor `jwks_uri` →
    client_metadata_invalid (§5-11).
 8. `redirect_uris`, `grant_types`, `response_types`, when present: arrays of
-   strings. `redirect_uris` entries are absolute URLs without fragments.
+   strings. `redirect_uris` entries are absolute URIs without fragments, with
+   scheme `https`; or `http` with host `localhost`, `127.0.0.1` or `[::1]`
+   (RFC 8252 §7.3); or a private-use scheme containing a `.` (RFC 8252 §7.1,
+   e.g. `com.example.app:/cb`). Anything else (`javascript:`, `data:`, plain
+   `http`) is refused.
 9. Grant and response types (RFC 7591 defaults `["authorization_code"]` and
    `["code"]` when absent) are intersected with the AS's; either intersection
    empty → **client_grant_types_unsupported** [`invalid_client`] (§6-2).
@@ -152,8 +167,9 @@ With `private_key_jwt` (RFC 7523 §2.2 and §3), in order, every failure
    WAG keys); key selection and signature as WAG steps 8–9.
 6. `iss` and `sub` both equal the `client_id`; a `client_id` form parameter, if
    sent, equals it too.
-7. `aud`: the `issuer`, or the `token_endpoint` if configured; a string or an
-   array containing one of them.
+7. `aud`: a single string equal to the `issuer`, or the `token_endpoint` if
+   configured. Arrays are refused (draft-ietf-oauth-rfc7523bis, against
+   audience injection).
 8. `exp` required, `iat` and `nbf` optional, with the WAG clock rules and
    `max_assertion_lifetime` (when `iat` is absent, `exp` must be within
    `max_assertion_lifetime` of now).

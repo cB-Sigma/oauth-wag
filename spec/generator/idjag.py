@@ -27,7 +27,7 @@ RS, K1, K2, K384, ATTACKER = g.RS, g.K1, g.K2, g.K384, g.ATTACKER
 REASONS: dict[str, tuple[str, str]] = {
     **{k: v for k, v in g.REASONS.items()},
     "agent_not_allowed": ("access_denied", "administrator"),
-    "resource_missing": ("invalid_grant", "client"),
+    "resource_missing": ("invalid_grant", "platform"),
     "resource_not_allowed": ("invalid_grant", "administrator"),
     "scope_not_allowed": ("invalid_scope", "administrator"),
     "actor_token_unsupported": ("invalid_request", "client"),
@@ -211,8 +211,9 @@ def build_cases() -> None:
     case("accept-multi-tenant", "A multi-tenant IdP registration pinned to one tenant.",
          step(tok(claims(iss=IDP_MT, tenant="t-acme")), ok(issuer=IDP_MT, tenant="t-acme")),
          registrations=[reg(issuer=IDP_MT, multi_tenant=True, tenant="t-acme")], tags=("accept", "tenant"))
-    case("accept-single-tenant-ignores-tenant", "A single-tenant registration ignores a tenant claim.",
-         step(tok(claims(tenant="whatever")), ok()), tags=("accept", "tenant"))
+    case("tenant-claim-single-tenant", "A tenant claim means a multi-tenant issuer: a registration not marked "
+         "multi_tenant refuses it, so users of different tenants are never merged.",
+         step(tok(claims(tenant="whatever")), fail("tenant_unknown")), tags=("tenant",))
     case("accept-trusted-email", "email and aud_sub are returned only when the registration trusts them.",
          step(tok(claims(aud_sub="u-77")), ok(email="pat@corp.example", email_verified=False, aud_sub="u-77")),
          registrations=[reg(trust_email=True, trust_aud_sub=True)], tags=("accept", "subject"))
@@ -234,6 +235,10 @@ def build_cases() -> None:
                          sub_id={"format": "opaque", "id": "x"}, amr=["pwd"])),
               ok(claims={"act": {"sub": "agent-9"}, "authorization_details": [{"type": "x"}]})),
          tags=("accept",))
+    case("accept-policy-trusted-email", "A policy matching a trusted, verified email.",
+         step(tok(claims(email_verified=True)), ok(email="pat@corp.example", email_verified=True)),
+         registrations=[reg(trust_email=True, policy={"claims": {"email": ["pat@corp.example"]}})],
+         tags=("accept", "policy"))
     case("accept-client-policy", "A client on the registration's allow-list.",
          step(good, ok()), registrations=[reg(policy={"clients": [CLIENT]})], tags=("accept", "client"))
     case("accept-subject-policy", "A subject_prefix policy that matches.",
@@ -327,8 +332,9 @@ def build_cases() -> None:
          tags=("claims",))
     case("email-number", "email must be a string.", step(tok(claims(email=1)), fail("claim_invalid")),
          tags=("claims",))
-    case("tenant-number", "tenant must be a string.", step(tok(claims(tenant=1)), fail("claim_invalid")),
-         tags=("claims",))
+    case("tenant-number", "tenant must be a string (multi-tenant registration: no match).",
+         step(tok(claims(iss=IDP_MT, tenant=1)), fail("tenant_unknown")),
+         registrations=[reg(issuer=IDP_MT, multi_tenant=True, tenant="t-acme")], tags=("tenant",))
     case("act-string", "act must be an object.", step(tok(claims(act="agent")), fail("claim_invalid")),
          tags=("claims",))
     case("exp-before-iat", "exp <= iat.", step(tok(claims(exp=g.NOW - 10)), fail("claim_invalid")),
@@ -421,6 +427,10 @@ def build_cases() -> None:
                 [reg(policy={"scopes": ["a"], "default_scope": "b"})], "policy_invalid")
     config_case("config-tenant-single-tenant", "A tenant pin without multi_tenant.",
                 [reg(tenant="t-acme")], "policy_invalid")
+    config_case("config-policy-email-untrusted", "A policy may match email only when the registration trusts it.",
+                [reg(policy={"claims": {"email": ["pat@corp.example"]}})], "policy_invalid")
+    config_case("config-policy-aud-sub-untrusted", "A policy may match aud_sub only when the registration trusts it.",
+                [reg(policy={"claims": {"aud_sub": ["u-77"]}})], "policy_invalid")
     config_case("config-ambiguous", "Two unpinned registrations for one issuer.",
                 [reg(id="a"), reg(id="b")], "issuer_ambiguous")
     config_case("config-ambiguous-same-tenant", "Two registrations pinning the same tenant.",

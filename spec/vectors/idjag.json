@@ -82,7 +82,7 @@
     },
     "resource_missing": {
       "error": "invalid_grant",
-      "actor": "client"
+      "actor": "platform"
     },
     "resource_not_allowed": {
       "error": "invalid_grant",
@@ -1085,10 +1085,9 @@
       ]
     },
     {
-      "id": "accept-single-tenant-ignores-tenant",
-      "description": "A single-tenant registration ignores a tenant claim.",
+      "id": "tenant-claim-single-tenant",
+      "description": "A tenant claim means a multi-tenant issuer: a registration not marked multi_tenant refuses it, so users of different tenants are never merged.",
       "tags": [
-        "accept",
         "tenant"
       ],
       "verifier": {
@@ -1141,17 +1140,9 @@
             "client_id": "https://client.example.com/client.json"
           },
           "expect": {
-            "ok": true,
-            "user": {
-              "issuer": "https://idp.example.com",
-              "tenant": null,
-              "subject": "00u1a2b3c4d5e6f7"
-            },
-            "client_id": "https://client.example.com/client.json",
-            "scope": "tickets:read comments:write",
-            "resources": [
-              "https://mcp.example.com/mcp"
-            ]
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "tenant_unknown"
           }
         }
       ]
@@ -1670,6 +1661,87 @@
                 }
               ]
             }
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-policy-trusted-email",
+      "description": "A policy matching a trusted, verified email.",
+      "tags": [
+        "accept",
+        "policy"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "claims": {
+              "email": [
+                "pat@corp.example"
+              ]
+            }
+          },
+          "trust_email": true
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlfQ.EGEVDJ_7vm7BvuhN7_gVk6xedujNcpbyHqxEQZQ8OTwi9M--0hGuY1wKa3zpBr6L9_H8RuTXjimA0_1RKizrWbDSbatXSQQ3-9icoxDl0zD-tWZEEzvxwfDYpOyqV00bRLiiJztnEHhFaF3xCXdL6ymNkiWn_C1LN-7UW1zT6JKRAh3IDLpSP-oy83bBvqzRgJFnBkc5Ia5ZD9yYK9T3JvLSc4MZkQGfxQ1jaMddAcW3p5HZnK18mk7tV27hcxgRRLvy4E_VdxDC8alHn0kXtuwsJEfxRrBFIjCOzYRGHM2Xk-JS0SfMPSzGpfjVTkCG1Gb4kAxEVgMTUIswlBzEaA",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "https://idp.example.com",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ],
+            "email": "pat@corp.example",
+            "email_verified": true
           }
         }
       ]
@@ -4494,9 +4566,9 @@
     },
     {
       "id": "tenant-number",
-      "description": "tenant must be a string.",
+      "description": "tenant must be a string (multi-tenant registration: no match).",
       "tags": [
-        "claims"
+        "tenant"
       ],
       "verifier": {
         "issuer": "https://as.example.com",
@@ -4514,7 +4586,7 @@
       "registrations": [
         {
           "id": "corp",
-          "issuer": "https://idp.example.com",
+          "issuer": "https://login.saas-idp.example",
           "jwks": {
             "keys": [
               {
@@ -4536,7 +4608,9 @@
               }
             ]
           },
-          "policy": {}
+          "policy": {},
+          "multi_tenant": true,
+          "tenant": "t-acme"
         }
       ],
       "http": {},
@@ -4544,13 +4618,13 @@
         {
           "now": 1785271700,
           "request": {
-            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSIsInRlbmFudCI6MX0.WyRumy7ewKF-8l9X1YVk8Z7esPWQWSOFtT7odD7nXbOPzTfVPi7YhyI5ROHb1_v7H8C6lvY5QxdNp3mPnY19rkrHFtKy5kiPCdc9OVHNSG7hAXQ54_XcGVkTcqfkx51hEMYcXEy9CDvKnE5GcsrBxqP09-GoRkGfNTly2_ye8oLXng1p5izCG7RXZv895kWC-iFRRF6gkSIodtYRHLT2GVpiUXT0Rmt2vqASzEsLOmovmeKPW0rLyJT4p8kbSJDi03enzDiLlq4iTi7SAhls8PdEAFqd1waFC-Juzg3ao_AxcH_N-e7vH6Rj3ypnyBwq9kn6jriwn1w-FyTtsB6QtQ",
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2xvZ2luLnNhYXMtaWRwLmV4YW1wbGUiLCJzdWIiOiIwMHUxYTJiM2M0ZDVlNmY3IiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImNsaWVudF9pZCI6Imh0dHBzOi8vY2xpZW50LmV4YW1wbGUuY29tL2NsaWVudC5qc29uIiwianRpIjoiOWYxYzZhMmUtNGI3ZC00ZTBhLThjM2YtMmQ1YjdlOWExYzQwIiwiaWF0IjoxNzg1MjcxNjkwLCJleHAiOjE3ODUyNzE5OTAsInJlc291cmNlIjoiaHR0cHM6Ly9tY3AuZXhhbXBsZS5jb20vbWNwIiwic2NvcGUiOiJ0aWNrZXRzOnJlYWQgY29tbWVudHM6d3JpdGUiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUiLCJ0ZW5hbnQiOjF9.pwAAf68hEsTSfgy9m9WBmzwb1jKRo8SxTnh_svNd4YRyJQy5Jjz-IHTh9VittaTAkZJ4XC0RJ5zQxuefn6uXDzAgH_xeQ-pm_3CgDthRO0GExEEwdyOhEfvcfm6EK0qfD_SF_5FGANR0krdhUstd1GKXiFCVJVawEU-4J1OCdKz-kjB7HHwlp8_a-Dpr0IgXp1uPBnPEo6MBRnQ_DqidwthEAbeFIpQCUwDzzF8ZZMXcYzyMRtE87tx6Sf67Z22sDkXGIDXSb16uHtprYqIEmzo6ZZIaOPGZ8Ol9hkX45F4I9u_lg9IhX_ZYwgas86NZmy4WF9u_0FMaGEmnjaQqNg",
             "client_id": "https://client.example.com/client.json"
           },
           "expect": {
             "ok": false,
             "error": "invalid_grant",
-            "reason": "claim_invalid"
+            "reason": "tenant_unknown"
           }
         }
       ]
@@ -6751,6 +6825,118 @@
           },
           "policy": {},
           "tenant": "t-acme"
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-policy-email-untrusted",
+      "description": "A policy may match email only when the registration trusts it.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "claims": {
+              "email": [
+                "pat@corp.example"
+              ]
+            }
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-policy-aud-sub-untrusted",
+      "description": "A policy may match aud_sub only when the registration trusts it.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "claims": {
+              "aud_sub": [
+                "u-77"
+              ]
+            }
+          }
         }
       ],
       "http": {},

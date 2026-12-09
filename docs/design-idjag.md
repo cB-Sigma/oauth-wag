@@ -82,6 +82,11 @@ The WAG verifier settings (design.md §3) with these differences:
 | `scopes` | Allowed scopes; granted scopes are intersected with it. Absent = the grant's scopes as issued. |
 | `default_scope` | Granted when the grant has no `scope` claim. Must be within `scopes`. |
 
+Policy `claims` may name `email` or `email_verified` only when the
+registration sets `trust_email`, and `aud_sub` only with `trust_aud_sub`
+(`policy_invalid`). The result's `claims` still holds every verified claim;
+use `email`/`aud_sub` from the result, which are gated, not `claims`.
+
 Unlike WAG, an issuer-only policy is allowed: the IdP already decided which
 person may use which client (§4.3.3), and the client is authenticated. `policy:
 {}` is valid and means "trust the IdP's decision".
@@ -120,8 +125,11 @@ bold; the OAuth error follows in brackets.
    `oauth-id-jag+jwt` → typ_invalid [`invalid_grant`]. No `JWT`/absent
    exception.
 3. alg, 4. crit, 5. iss — as WAG.
-6. Registration: by `iss`, then for multi-tenant registrations by the `tenant`
-   claim (string, must equal the pin) → issuer_unknown / tenant_unknown /
+6. Registration: by `iss`, then by the `tenant` claim: a multi-tenant
+   registration matches only a string equal to its pin; a single-tenant
+   registration matches only when the claim is **absent** (a `tenant` claim
+   means the issuer is multi-tenant, so treating it as single-tenant would merge
+   users of different tenants) → issuer_unknown / tenant_unknown /
    issuer_ambiguous, as WAG.
 7. Per-registration algorithm, 8. key selection, 9. signature — as WAG.
 10. Claim types, in this order: `sub`, `aud`, `client_id` (non-empty string, else
@@ -164,6 +172,7 @@ bold; the OAuth error follows in brackets.
     * else grant `scope` with tokens: granted = those in `scopes` (all, when
       unset), in grant order; none → scope_not_allowed [`access_denied`];
     * else granted = `default_scope` (or empty).
+    A `scope` claim that is empty or only spaces counts as absent.
 19. Replay (when `single_use`): as WAG step 18, with the same replay key
     (`oauth-wag:jti:` + hash of issuer, tenant claim `tenant` or absent, tenant
     value, `jti`), so one store can serve both.
@@ -178,6 +187,9 @@ New reason codes and errors:
 | `client_mismatch` | `invalid_grant` | client |
 | `client_not_allowed` | `access_denied` | administrator |
 | `resource_mismatch` | `invalid_grant` | client |
+
+`resource_missing` keeps WAG's actor (`platform`: the IdP issued a grant
+without one).
 
 Changed mappings for `idjag`: `agent_not_allowed` → `access_denied`,
 `resource_not_allowed` and `resource_missing` → `invalid_grant`,
@@ -209,7 +221,8 @@ be issued (§4.4.4).
 
 Every language offers the WAG pattern: `check(assertion, request)` runs steps
 0–18 and returns the result **without** writing to the replay store;
-`consume(result)` performs step 19; `verify` is `check` then `consume`. An
+`consume(result)` performs step 19 and first re-checks the time (`now >= exp +
+skew` → expired), so slow work between the two cannot accept an expired grant; `verify` is `check` then `consume`. An
 acceptor that applies its own policy between the two calls `check`, decides,
 then `consume`s, so a refused request never spends the `jti`. The ID-JAG
 replay key is exported (`idjag_replay_key(result)` or the language's
