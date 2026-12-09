@@ -268,18 +268,18 @@ pub(crate) fn json_int(v: &Value) -> Option<i64> {
     })
 }
 
-fn fail<T>(reason: Reason, detail: impl Into<String>) -> Result<T, WagError> {
+pub(crate) fn fail<T>(reason: Reason, detail: impl Into<String>) -> Result<T, WagError> {
     Err(WagError::new(reason, detail))
 }
 
-fn now_unix() -> f64 {
+pub(crate) fn now_unix() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
 }
 
-fn norm_typ(v: &Value) -> Result<String, ()> {
+pub(crate) fn norm_typ(v: &Value) -> Result<String, ()> {
     let s = v.as_str().ok_or(())?;
     let lower = s.to_ascii_lowercase();
     Ok(lower
@@ -288,12 +288,12 @@ fn norm_typ(v: &Value) -> Result<String, ()> {
         .unwrap_or(lower))
 }
 
-fn req<'a>(c: &'a Map<String, Value>, name: &str) -> Result<&'a Value, WagError> {
+pub(crate) fn req<'a>(c: &'a Map<String, Value>, name: &str) -> Result<&'a Value, WagError> {
     c.get(name)
         .ok_or_else(|| WagError::new(Reason::ClaimMissing, format!("{name} is required")))
 }
 
-fn req_str<'a>(c: &'a Map<String, Value>, name: &str) -> Result<&'a str, WagError> {
+pub(crate) fn req_str<'a>(c: &'a Map<String, Value>, name: &str) -> Result<&'a str, WagError> {
     match req(c, name)? {
         Value::String(s) if !s.is_empty() => Ok(s),
         _ => fail(
@@ -303,29 +303,114 @@ fn req_str<'a>(c: &'a Map<String, Value>, name: &str) -> Result<&'a str, WagErro
     }
 }
 
-fn num(v: &Value) -> Option<f64> {
+pub(crate) fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64().filter(|f| f.is_finite()),
         _ => None,
     }
 }
 
-fn req_num(c: &Map<String, Value>, name: &str) -> Result<f64, WagError> {
+pub(crate) fn req_num(c: &Map<String, Value>, name: &str) -> Result<f64, WagError> {
     num(req(c, name)?)
         .ok_or_else(|| WagError::new(Reason::ClaimInvalid, format!("{name} must be a number")))
 }
 
-fn split(scope: Option<&str>) -> Vec<String> {
+pub(crate) fn split(scope: Option<&str>) -> Vec<String> {
+    // Linear time: a huge scope parameter must not cost quadratic work.
+    let mut seen = std::collections::HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for s in scope.unwrap_or("").split(' ') {
-        if !s.is_empty() && !out.iter().any(|o| o == s) {
+        if !s.is_empty() && seen.insert(s) {
             out.push(s.to_string());
         }
     }
     out
 }
 
-fn claim_matches(value: Option<&Value>, allowed: &[String]) -> bool {
+/// Step 13: expired, not_yet_valid, lifetime_exceeded.
+pub(crate) fn check_times(
+    exp: f64,
+    iat: f64,
+    nbf: Option<f64>,
+    now: f64,
+    skew: f64,
+    max_life: f64,
+) -> Result<(), WagError> {
+    if now >= exp + skew {
+        return fail(Reason::Expired, "the grant has expired");
+    }
+    if nbf.is_some_and(|n| n > now + skew) || iat > now + skew {
+        return fail(
+            Reason::NotYetValid,
+            "the grant is not valid yet (nbf/iat in the future)",
+        );
+    }
+    if exp - iat > max_life {
+        return fail(
+            Reason::LifetimeExceeded,
+            format!("exp - iat exceeds {max_life} seconds"),
+        );
+    }
+    Ok(())
+}
+
+/// Step 14: `aud_tenant` against the registration's list.
+pub(crate) fn check_aud_tenant(
+    c: &Map<String, Value>,
+    aud_tenants: Option<&[String]>,
+) -> Result<(), WagError> {
+    match aud_tenants {
+        Some(list) => {
+            let ok = c
+                .get("aud_tenant")
+                .and_then(Value::as_str)
+                .is_some_and(|t| list.iter().any(|x| x == t));
+            if !ok {
+                return fail(
+                    Reason::AudTenantInvalid,
+                    "aud_tenant is missing or not configured for this registration",
+                );
+            }
+        }
+        None => {
+            if c.contains_key("aud_tenant") {
+                return fail(
+                    Reason::AudTenantInvalid,
+                    "aud_tenant is present but this registration configures none",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Policy `subjects`, `subject_prefix` and `claims` (agent_not_allowed).
+pub(crate) fn check_subject_policy(
+    sub: &str,
+    c: &Map<String, Value>,
+    subjects: Option<&[String]>,
+    prefix: Option<&str>,
+    claims: Option<&std::collections::BTreeMap<String, Vec<String>>>,
+    who: &str,
+) -> Result<(), WagError> {
+    if subjects.is_some_and(|l| !l.iter().any(|x| x == sub)) {
+        return fail(Reason::AgentNotAllowed, format!("this {who} is not allowed"));
+    }
+    if prefix.is_some_and(|p| !sub.starts_with(p)) {
+        return fail(Reason::AgentNotAllowed, format!("this {who} is not allowed"));
+    }
+    for (name, allowed) in claims.into_iter().flatten() {
+        if !claim_matches(c.get(name), allowed) {
+            return fail(
+                Reason::AgentNotAllowed,
+                format!("claim {name} does not match the policy"),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn claim_matches(value: Option<&Value>, allowed: &[String]) -> bool {
     match value {
         Some(Value::String(s)) => allowed.iter().any(|a| a == s),
         Some(Value::Array(a)) => a
@@ -505,45 +590,10 @@ impl Verifier {
         }
         // 13
         let s = self.cfg.clock_skew as f64;
-        if now >= exp + s {
-            return fail(Reason::Expired, "the grant has expired");
-        }
-        if nbf.is_some_and(|n| n > now + s) || iat > now + s {
-            return fail(
-                Reason::NotYetValid,
-                "the grant is not valid yet (nbf/iat in the future)",
-            );
-        }
         let max_life = reg.max_lifetime.unwrap_or(self.cfg.max_lifetime) as f64;
-        if exp - iat > max_life {
-            return fail(
-                Reason::LifetimeExceeded,
-                format!("exp - iat exceeds {max_life} seconds"),
-            );
-        }
+        check_times(exp, iat, nbf, now, s, max_life)?;
         // 14
-        match &reg.aud_tenants {
-            Some(list) => {
-                let ok = c
-                    .get("aud_tenant")
-                    .and_then(Value::as_str)
-                    .is_some_and(|t| list.iter().any(|x| x == t));
-                if !ok {
-                    return fail(
-                        Reason::AudTenantInvalid,
-                        "aud_tenant is missing or not configured for this registration",
-                    );
-                }
-            }
-            None => {
-                if c.contains_key("aud_tenant") {
-                    return fail(
-                        Reason::AudTenantInvalid,
-                        "aud_tenant is present but this registration configures none",
-                    );
-                }
-            }
-        }
+        check_aud_tenant(c, reg.aud_tenants.as_deref())?;
         // 15
         let pol = reg
             .policy
@@ -563,30 +613,14 @@ impl Verifier {
                 );
             }
         }
-        if pol
-            .subjects
-            .as_ref()
-            .is_some_and(|l| !l.iter().any(|x| x == sub))
-        {
-            return fail(Reason::AgentNotAllowed, "this agent is not allowed");
-        }
-        if pol
-            .subject_prefix
-            .as_ref()
-            .is_some_and(|p| !sub.starts_with(p.as_str()))
-        {
-            return fail(Reason::AgentNotAllowed, "this agent is not allowed");
-        }
-        if let Some(claims) = &pol.claims {
-            for (name, allowed) in claims {
-                if !claim_matches(c.get(name), allowed) {
-                    return fail(
-                        Reason::AgentNotAllowed,
-                        format!("claim {name} does not match the policy"),
-                    );
-                }
-            }
-        }
+        check_subject_policy(
+            sub,
+            c,
+            pol.subjects.as_deref(),
+            pol.subject_prefix.as_deref(),
+            pol.claims.as_ref(),
+            "agent",
+        )?;
         // 16
         let resource = req_.resource.filter(|r| !r.is_empty());
         match resource {

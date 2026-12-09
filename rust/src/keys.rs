@@ -147,7 +147,16 @@ fn json(resp: Result<HttpResponse, String>, what: &str) -> Result<Value, String>
 
 impl KeySource {
     pub(crate) fn new(reg: &Registration, cache_ttl: f64, refetch_interval: f64) -> Self {
-        let (static_keys, disc, jwks_uri) = match &reg.keys {
+        Self::from_parts(&reg.issuer, reg.keys.as_ref(), cache_ttl, refetch_interval)
+    }
+
+    pub(crate) fn from_parts(
+        issuer: &str,
+        keys: Option<&KeySourceConfig>,
+        cache_ttl: f64,
+        refetch_interval: f64,
+    ) -> Self {
+        let (static_keys, disc, jwks_uri) = match keys {
             Some(KeySourceConfig::Jwks(j)) => (
                 Some(Arc::new(parse_jwks(j).unwrap_or_default())),
                 None,
@@ -155,15 +164,15 @@ impl KeySource {
             ),
             Some(KeySourceConfig::JwksUri(u)) => (None, None, Some(u.clone())),
             Some(KeySourceConfig::DiscoveryOpenid) => {
-                (None, Some(discovery_url(&reg.issuer, false)), None)
+                (None, Some(discovery_url(issuer, false)), None)
             }
             Some(KeySourceConfig::DiscoveryOauth) => {
-                (None, Some(discovery_url(&reg.issuer, true)), None)
+                (None, Some(discovery_url(issuer, true)), None)
             }
             None => (Some(Arc::new(Vec::new())), None, None),
         };
         KeySource {
-            issuer: reg.issuer.clone(),
+            issuer: issuer.to_string(),
             static_keys,
             disc,
             jwks_uri,

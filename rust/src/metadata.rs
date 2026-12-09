@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 pub const JWT_BEARER: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 /// The WAG grant profile for `authorization_grant_profiles_supported`.
 pub const WAG_GRANT_PROFILE: &str = "urn:ietf:params:oauth:grant-profile:wag";
+/// The ID-JAG grant profile (draft-ietf-oauth-identity-assertion-authz-grant section 7.2).
+pub const IDJAG_GRANT_PROFILE: &str = "urn:ietf:params:oauth:grant-profile:id-jag";
 /// The WAG token type URI.
 pub const WAG_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:wag";
 
@@ -24,14 +26,50 @@ fn append(v: Option<&Value>, item: &str) -> Value {
 }
 
 /// Authorization server metadata (RFC 8414) advertising WAG support. Keeps everything in `base`.
+/// Same as [`authorization_server_metadata_for`] with the `wag` profile.
 pub fn authorization_server_metadata(
     issuer: &str,
     token_endpoint: &str,
     base: Option<&Map<String, Value>>,
 ) -> Result<Value, ArgumentError> {
+    authorization_server_metadata_for(issuer, token_endpoint, base, &["wag"], false)
+}
+
+/// Authorization server metadata (RFC 8414) advertising WAG and/or ID-JAG support.
+///
+/// Adds `jwt-bearer` to `grant_types_supported` and each profile's URN (`"wag"`, `"idjag"`) to
+/// `authorization_grant_profiles_supported`, keeping everything in `base`. With the `wag` profile,
+/// `none` is added to `token_endpoint_auth_methods_supported` (WAG requests carry no client
+/// authentication); ID-JAG clients authenticate, so `idjag` adds no method. `cimd` adds
+/// `client_id_metadata_document_supported: true`. Trusted issuers are never listed.
+pub fn authorization_server_metadata_for(
+    issuer: &str,
+    token_endpoint: &str,
+    base: Option<&Map<String, Value>>,
+    profiles: &[&str],
+    cimd: bool,
+) -> Result<Value, ArgumentError> {
     check_issuer_url(issuer, true, false).map_err(|e| ArgumentError(format!("issuer {e}")))?;
     check_issuer_url(token_endpoint, true, false)
         .map_err(|e| ArgumentError(format!("token_endpoint {e}")))?;
+    if profiles.is_empty() {
+        return Err(ArgumentError(
+            "profiles must be a non-empty list of \"wag\" and/or \"idjag\"".into(),
+        ));
+    }
+    let mut urns = Vec::new();
+    for p in profiles {
+        urns.push(match *p {
+            "wag" => WAG_GRANT_PROFILE,
+            "idjag" => IDJAG_GRANT_PROFILE,
+            other => {
+                return Err(ArgumentError(format!(
+                    "unknown profile {:?}; expected \"wag\" or \"idjag\"",
+                    other.chars().take(32).collect::<String>()
+                )))
+            }
+        });
+    }
     let mut doc = base.cloned().unwrap_or_default();
     if doc.get("issuer").is_some_and(|v| v != issuer) {
         return Err(ArgumentError("base metadata has a different issuer".into()));
@@ -48,13 +86,17 @@ pub fn authorization_server_metadata(
     doc.insert("token_endpoint".into(), token_endpoint.into());
     let g = append(doc.get("grant_types_supported"), JWT_BEARER);
     doc.insert("grant_types_supported".into(), g);
-    let p = append(
-        doc.get("authorization_grant_profiles_supported"),
-        WAG_GRANT_PROFILE,
-    );
-    doc.insert("authorization_grant_profiles_supported".into(), p);
-    let a = append(doc.get("token_endpoint_auth_methods_supported"), "none");
-    doc.insert("token_endpoint_auth_methods_supported".into(), a);
+    for urn in urns {
+        let p = append(doc.get("authorization_grant_profiles_supported"), urn);
+        doc.insert("authorization_grant_profiles_supported".into(), p);
+    }
+    if profiles.contains(&"wag") {
+        let a = append(doc.get("token_endpoint_auth_methods_supported"), "none");
+        doc.insert("token_endpoint_auth_methods_supported".into(), a);
+    }
+    if cimd {
+        doc.insert("client_id_metadata_document_supported".into(), true.into());
+    }
     Ok(Value::Object(doc))
 }
 

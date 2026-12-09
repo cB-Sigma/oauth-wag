@@ -374,15 +374,25 @@ async def ainsert_replay(store: Any, key: str, ttl: int, seen_reason: str) -> No
         raise JoseError(seen_reason, "this jti was already used")
 
 
-def match_registration(entries: Sequence[tuple[_R, str, TenantPin | None]], iss: str, claims: Mapping[str, Any]) -> _R:
-    """Design step 6 over ``(registration, issuer, tenant pin)`` entries."""
+def match_registration(
+    entries: Sequence[tuple[_R, str, TenantPin | None]],
+    iss: str,
+    claims: Mapping[str, Any],
+    unpinned_absent: str | None = None,
+) -> _R:
+    """Design step 6 over ``(registration, issuer, tenant pin)`` entries.
+
+    With ``unpinned_absent`` (ID-JAG: ``"tenant"``), an unpinned registration
+    matches only when that claim is absent.
+    """
     same = [(r, pin) for r, issuer, pin in entries if issuer == iss]
     if not same:
         raise JoseError("issuer_unknown", "the issuer is not registered at this authorization server")
     hits = []
     for r, pin in same:
         if pin is None:
-            hits.append(r)
+            if unpinned_absent is None or unpinned_absent not in claims:
+                hits.append(r)
         else:
             v = claims.get(pin.claim)
             if isinstance(v, str) and v == pin.value:

@@ -257,7 +257,15 @@ class IdJagRegistration:
             isinstance(self.max_lifetime, bool) or not isinstance(self.max_lifetime, int) or self.max_lifetime <= 0
         ):
             raise ConfigError("policy_invalid", f"registration {rid}: max_lifetime must be a positive integer")
-        put(self, "policy", self.policy.validated())
+        policy = self.policy.validated()
+        for claim, trusted, flag in (
+            ("email", self.trust_email, "trust_email"),
+            ("email_verified", self.trust_email, "trust_email"),
+            ("aud_sub", self.trust_aud_sub, "trust_aud_sub"),
+        ):
+            if policy.claims is not None and claim in policy.claims and not trusted:
+                raise ConfigError("policy_invalid", f"registration {rid}: policy claims name {claim} without {flag}")
+        put(self, "policy", policy)
         put(self, "algorithms", tuple(self.algorithms))
         put(self, "_validated", True)
         return self
@@ -457,12 +465,19 @@ class IdJagVerifier:
     def consume(self, grant: IdJagGrant, *, now: float | None = None) -> None:
         """Step 19: spend the grant's ``jti`` (no-op without ``single_use``).
 
-        Raises :class:`WagError` ``replay`` or ``replay_unavailable``; TypeError if the
-        store is async-only (use :meth:`aconsume`).
+        Re-checks the time first (``now >= exp + clock_skew`` is ``expired``), so slow
+        work between :meth:`check` and this call cannot accept an expired grant.
+
+        Raises :class:`WagError` ``expired``, ``replay`` or ``replay_unavailable``;
+        TypeError if the store is async-only (use :meth:`aconsume`).
         """
+        t = self.clock() if now is None else now
+        self._check_unexpired(grant, t)
         if not self.single_use:
             return
-        key, ttl = self._replay(grant, now)
+        if not isinstance(self.replay_store, ReplayStore):
+            raise TypeError("the replay store is async-only; use aconsume()")
+        key, ttl = self._replay(grant, t)
         try:
             insert_replay(self.replay_store, key, ttl, "replay")
         except JoseError as exc:
@@ -470,9 +485,11 @@ class IdJagVerifier:
 
     async def aconsume(self, grant: IdJagGrant, *, now: float | None = None) -> None:
         """Async :meth:`consume`."""
+        t = self.clock() if now is None else now
+        self._check_unexpired(grant, t)
         if not self.single_use:
             return
-        key, ttl = self._replay(grant, now)
+        key, ttl = self._replay(grant, t)
         try:
             await ainsert_replay(self.replay_store, key, ttl, "replay")
         except JoseError as exc:
@@ -520,9 +537,12 @@ class IdJagVerifier:
 
     # ------------------------------------------------------------------ steps
 
-    def _replay(self, grant: IdJagGrant, now: float | None) -> tuple[str, int]:
-        t = self.clock() if now is None else now
-        return idjag_replay_key(grant), max(1, math.ceil(grant.exp + self.clock_skew - t))
+    def _check_unexpired(self, grant: IdJagGrant, now: float) -> None:
+        if now >= grant.exp + self.clock_skew:
+            raise _refuse("expired", "the grant has expired")
+
+    def _replay(self, grant: IdJagGrant, now: float) -> tuple[str, int]:
+        return idjag_replay_key(grant), max(1, math.ceil(grant.exp + self.clock_skew - now))
 
     def _before_keys(self, assertion: str, client_id: str | None, actor_token: bool, dpop: bool) -> _Pending:
         # 0 request checks, before the assertion is read (D-I1)
@@ -547,7 +567,8 @@ class IdJagVerifier:
         iss = c["iss"]
         if not isinstance(iss, str) or not iss:
             raise JoseError("claim_invalid", "iss must be a non-empty string")
-        reg = match_registration([(r, r.issuer, r.tenant_pin) for r in self._regs], iss, c)  # 6
+        # 6: a single-tenant registration matches only when the tenant claim is absent
+        reg = match_registration([(r, r.issuer, r.tenant_pin) for r in self._regs], iss, c, TENANT_CLAIM)
         if alg not in reg.algorithms:  # 7
             raise JoseError("alg_not_allowed", f"alg {alg} is not allowed for this issuer")
         kid = h.get("kid")
