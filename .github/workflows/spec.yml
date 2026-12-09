@@ -31,4 +31,9 @@ jobs:
           for name in ("verify", "sign", "metadata"):
               jsonschema.validate(json.load(open(f"spec/vectors/{name}.json")), schema)
               print(name, "ok")
+          for name in ("idjag", "cimd"):
+              own = json.load(open(f"spec/schema/{name}.schema.json"))
+              jsonschema.Draft202012Validator.check_schema(own)
+              jsonschema.validate(json.load(open(f"spec/vectors/{name}.json")), own)
+              print(name, "ok")
           PY

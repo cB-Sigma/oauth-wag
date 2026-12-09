@@ -1,0 +1,312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cB-Sigma/oauth-wag/spec/schema/cimd.schema.json",
+  "title": "oauth-wag CIMD vectors",
+  "type": "object",
+  "required": [
+    "format",
+    "spec",
+    "generated_by",
+    "keys",
+    "reasons",
+    "default_settings",
+    "client_id",
+    "special_use",
+    "documents",
+    "redirect_uris",
+    "cache",
+    "client_assertion",
+    "client_assertion_replay_keys"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "oauth-wag-vectors/1"
+    },
+    "spec": {
+      "type": "string"
+    },
+    "generated_by": {
+      "type": "string"
+    },
+    "keys": {
+      "type": "string"
+    },
+    "reasons": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "error",
+          "actor"
+        ]
+      }
+    },
+    "default_settings": {
+      "type": "object"
+    },
+    "client_id": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "url",
+          "description",
+          "expect"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "expect": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "special_use": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "ip",
+          "special"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "special": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "client_id",
+          "body",
+          "expect"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object"
+          },
+          "expect": {
+            "$ref": "#/$defs/expect"
+          }
+        }
+      }
+    },
+    "redirect_uris": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "redirect_uris",
+          "uri",
+          "match",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "uri": {
+            "type": "string"
+          },
+          "match": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "cache": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "headers",
+          "ttl",
+          "description"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "ttl": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "client_assertion": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "settings",
+          "metadata",
+          "http",
+          "steps"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object"
+          },
+          "metadata": {
+            "type": "object",
+            "required": [
+              "client_id",
+              "auth_method"
+            ]
+          },
+          "http": {
+            "type": "object"
+          },
+          "replay_store": {
+            "const": "failing"
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "now",
+                "form",
+                "expect"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "now": {
+                  "type": "number"
+                },
+                "form": {
+                  "type": "object"
+                },
+                "expect": {
+                  "$ref": "#/$defs/expect"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "client_assertion_replay_keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "jti",
+          "key"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "jti": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^oauth-wag:client-assertion:[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "client_id"
+          ],
+          "properties": {
+            "ok": {
+              "const": true
+            },
+            "authenticated": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "ok",
+            "reason",
+            "error"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": false
+            },
+            "reason": {
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

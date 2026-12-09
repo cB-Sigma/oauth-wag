@@ -1381,6 +1381,12 @@ def render() -> dict[str, str]:
         "sign.json": dict(head, keys="spec/keys/test-keys.json", cases=build_sign_cases()),
         "metadata.json": dict(head, cases=build_metadata_cases()),
     }
+    import idjag  # noqa: PLC0415  (imports this module; loaded late on purpose)
+
+    files["idjag.json"] = idjag.render()
+    import cimd  # noqa: PLC0415
+
+    files["cimd.json"] = cimd.render()
     return {name: json.dumps(body, indent=2, ensure_ascii=False) + "\n" for name, body in files.items()}
 
 

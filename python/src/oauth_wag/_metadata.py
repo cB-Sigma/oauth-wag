@@ -10,6 +10,9 @@ from ._config import check_issuer_url
 JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 WAG_GRANT_PROFILE = "urn:ietf:params:oauth:grant-profile:wag"
 WAG_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:wag"
+IDJAG_GRANT_PROFILE = "urn:ietf:params:oauth:grant-profile:id-jag"
+#: Profile names accepted by :func:`authorization_server_metadata`.
+GRANT_PROFILES = {"wag": WAG_GRANT_PROFILE, "idjag": IDJAG_GRANT_PROFILE}
 
 
 def _append(values: Any, item: str) -> list[Any]:
@@ -25,17 +28,32 @@ def _append(values: Any, item: str) -> list[Any]:
 
 
 def authorization_server_metadata(
-    issuer: str, token_endpoint: str, base: Mapping[str, Any] | None = None
+    issuer: str,
+    token_endpoint: str,
+    base: Mapping[str, Any] | None = None,
+    *,
+    profiles: Sequence[str] = ("wag",),
+    cimd: bool = False,
 ) -> dict[str, Any]:
-    """Authorization server metadata (RFC 8414) advertising WAG support.
+    """Authorization server metadata (RFC 8414) advertising WAG and/or ID-JAG support.
 
     Adds ``urn:ietf:params:oauth:grant-type:jwt-bearer`` to ``grant_types_supported``
-    and ``urn:ietf:params:oauth:grant-profile:wag`` to
-    ``authorization_grant_profiles_supported`` and ``none`` to
-    ``token_endpoint_auth_methods_supported``, keeping everything in ``base``.
+    and each profile's URN (``"wag"``, ``"idjag"``) to
+    ``authorization_grant_profiles_supported``, keeping everything in ``base``. With
+    the ``wag`` profile, ``none`` is added to ``token_endpoint_auth_methods_supported``
+    (WAG requests carry no client authentication); ID-JAG clients authenticate, so
+    ``idjag`` adds no method. ``cimd=True`` adds
+    ``client_id_metadata_document_supported: true``. Trusted issuers are never listed.
     """
     check_issuer_url(issuer, allow_loopback_http=True)
     check_issuer_url(token_endpoint, "token_endpoint", allow_loopback_http=True)
+    if isinstance(profiles, str) or not profiles:
+        raise ValueError("profiles must be a non-empty list of 'wag' and/or 'idjag'")
+    unknown = [p for p in profiles if p not in GRANT_PROFILES]
+    if unknown:
+        raise ValueError(f"unknown profile {unknown[0]!r}; expected 'wag' or 'idjag'")
+    if not isinstance(cimd, bool):
+        raise ValueError("cimd must be a boolean")
     doc = dict(base or {})
     if "issuer" in doc and doc["issuer"] != issuer:
         raise ValueError("base metadata has a different issuer")
@@ -44,11 +62,15 @@ def authorization_server_metadata(
     doc["issuer"] = issuer
     doc["token_endpoint"] = token_endpoint
     doc["grant_types_supported"] = _append(doc.get("grant_types_supported"), JWT_BEARER)
-    doc["authorization_grant_profiles_supported"] = _append(
-        doc.get("authorization_grant_profiles_supported"), WAG_GRANT_PROFILE
-    )
-    # WAG token requests carry no client authentication (draft section 5).
-    doc["token_endpoint_auth_methods_supported"] = _append(doc.get("token_endpoint_auth_methods_supported"), "none")
+    for p in profiles:
+        doc["authorization_grant_profiles_supported"] = _append(
+            doc.get("authorization_grant_profiles_supported"), GRANT_PROFILES[p]
+        )
+    if "wag" in profiles:
+        # WAG token requests carry no client authentication (draft section 5).
+        doc["token_endpoint_auth_methods_supported"] = _append(doc.get("token_endpoint_auth_methods_supported"), "none")
+    if cimd:
+        doc["client_id_metadata_document_supported"] = True
     return doc
 
 
