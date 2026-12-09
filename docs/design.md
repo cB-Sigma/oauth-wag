@@ -122,7 +122,13 @@ endpoint may also be `http://localhost`, `http://127.0.0.1` or `http://[::1]`
 Raised when the verifier is constructed, never at request time. Verifier
 settings are checked first (`issuer_invalid` for the AS issuer or token endpoint,
 then `verifier_invalid`); then each registration in order, its checks in this
-order; then `issuer_ambiguous` across registrations.
+order; then `issuer_ambiguous` across registrations. When configuration comes
+in the JSON shape the vectors use, its structure is checked before anything
+else: an unknown or `null` verifier setting is `verifier_invalid` (a `null`
+`token_endpoint` means unset), and an unknown or `null` registration field, a
+missing `id`, or a `tenant` that is not an object is `policy_invalid`. Values
+that are not a single JSON object (trailing data, or duplicate member names
+where the implementation reads raw JSON) are refused the same way.
 
 | Code | When |
 |---|---|
@@ -178,9 +184,11 @@ must produce the same reason code for the same input; the vectors enforce it.
 8. **Key selection**, only among the matched registration's keys (section 8).
    `kid`, if present, must be a non-empty string, else **key_not_found**. A
    key *fits* `alg` when its type and curve can produce it and its `alg`, if
-   set, equals it. Keys with `use` other than `sig`, `key_ops` without
-   `verify`, unknown `kty`/`crv`, invalid points, or RSA moduli under 2048 bits
-   are skipped. With `kid`: every fitting key with exactly that `kid` (a key
+   set, equals it. Keys with `use` other than `sig`, `key_ops` that is not an
+   array containing `verify`, unknown `kty`/`crv`, invalid points, RSA moduli
+   outside 2048–4096 bits, or RSA exponents that are even, under 3 or at least
+   2^31 are skipped. Member names are exact (`KTY` is not `kty`); private
+   members (`d`, `p`, `q`, …) are ignored and the public part is used. With `kid`: every fitting key with exactly that `kid` (a key
    without `kid` never matches); if no key has that `kid` at all, a refresh may
    be attempted (section 8) and the selection repeated. Without `kid`: exactly
    one fitting key, never a refresh. No candidate → **key_not_found**.
@@ -413,6 +421,20 @@ ttl`). Store errors fail closed.
   must use the full agent key instead.
 * **D14 Verifier settings are immutable** after construction (frozen in
   Python), so validation cannot be bypassed by mutation.
+* **D15 No limits beyond the contract's.** `sub` and `jti` have no length
+  limit of their own (the 16384-byte token limit bounds them), lifetimes have no
+  upper bound, and any claim name may be the tenant pin claim. The Go module
+  dropped wag-gateway's extra limits (1024-byte `sub`, 256-byte `jti`, one-hour
+  lifetimes, reserved tenant claims) so all four languages agree; the gateway
+  keeps them as its own policy. Very large integer settings saturate instead of
+  overflowing.
+* **D16 RSA key bounds every backend can honour.** Go's `crypto/rsa` refuses
+  exponents of 2^31 or more and go-jose moduli over 4096 bits, while other
+  backends accept them; so every language now skips such keys instead of one
+  failing at the signature. Real issuers use `e = 65537` and 2048–4096-bit
+  keys. Go verifies signatures with the standard library directly (not
+  go-jose's JWS parser), so PS256 enforces the 32-byte salt and unknown header
+  members such as a numeric `nonce` are ignored as elsewhere.
 * **D12 MCP helpers only mint tokens for their own resource** and require
   `require_resource`, so a token for this server can never be minted for
   another audience.

@@ -245,10 +245,10 @@ def public_key_from_jwk(jwk: Any) -> PublicKey:
     elif kty == "RSA":
         n = _b64int(jwk, "n")
         e = _b64int(jwk, "e")
-        if e < 3 or e % 2 == 0:
-            raise ValueError("RSA exponent must be odd and at least 3")
-        if n.bit_length() < 2048:
-            raise ValueError("RSA keys must be at least 2048 bits")
+        if e < 3 or e % 2 == 0 or e >= 2**31:
+            raise ValueError("RSA exponent must be odd, at least 3 and below 2^31")
+        if not 2048 <= n.bit_length() <= 4096:
+            raise ValueError("RSA keys must be 2048 to 4096 bits")
         key = rsa.RSAPublicNumbers(e, n).public_key()
         algs = ("RS256", "PS256")
     else:

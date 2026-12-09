@@ -5,9 +5,9 @@ name: Release
 # Run it from the Actions tab: Release -> "Run workflow" on main, with `targets`
 # naming the registries (default "pypi,npm,crates"). All packages share one
 # version: python/pyproject.toml, typescript/package.json and rust/Cargo.toml
-# must agree. The tag vX.Y.Z and the GitHub release are created only by a run
-# that includes pypi, after the PyPI upload succeeded (a PyPI release cannot be
-# redone). Each registry job is independent and skips a version that is
+# must agree. The tags vX.Y.Z and go/vX.Y.Z (the Go module) and the GitHub
+# release are created only by a run that includes pypi, after the PyPI upload
+# succeeded (a PyPI release cannot be redone). Each registry job is independent and skips a version that is
 # already published.
 #
 # Secrets (never printed):
@@ -182,3 +182,9 @@ jobs:
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "oauth-wag $VERSION" --generate-notes dist/*
+      - name: Tag the Go module (go/vX.Y.Z)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/go/v$VERSION" -f sha="$GITHUB_SHA"
