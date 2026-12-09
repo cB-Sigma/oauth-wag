@@ -188,7 +188,9 @@ must produce the same reason code for the same input; the vectors enforce it.
    array containing `verify`, unknown `kty`/`crv`, invalid points, RSA moduli
    outside 2048–4096 bits, or RSA exponents that are even, under 3 or at least
    2^31 are skipped. Member names are exact (`KTY` is not `kty`); private
-   members (`d`, `p`, `q`, …) are ignored and the public part is used. With `kid`: every fitting key with exactly that `kid` (a key
+   members (`d`, `p`, `q`, …) are ignored and the public part is used.
+   Fetched JWK Sets and discovery documents are ordinary JSON, not I-JSON:
+   a duplicate member name takes its last value. With `kid`: every fitting key with exactly that `kid` (a key
    without `kid` never matches); if no key has that `kid` at all, a refresh may
    be attempted (section 8) and the selection repeated. Without `kid`: exactly
    one fitting key, never a refresh. No candidate → **key_not_found**.

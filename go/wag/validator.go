@@ -484,6 +484,9 @@ func (v *Validator) verify(ctx context.Context, reg *Registration, input, sig []
 // signatures are the fixed-size r||s, RSA signatures are exactly the modulus
 // length, and PS256 uses SHA-256, MGF1-SHA-256 and a 32-byte salt.
 func verifySignature(key any, alg string, input, sig []byte) bool {
+	if !keyFitsAlg(key, alg) {
+		return false
+	}
 	switch k := key.(type) {
 	case *ecdsa.PublicKey:
 		size := (k.Curve.Params().BitSize + 7) / 8

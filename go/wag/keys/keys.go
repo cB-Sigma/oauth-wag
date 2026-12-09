@@ -67,7 +67,7 @@ var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 // jwkMembers are the member names go-jose reads; encoding/json matches them
 // case-insensitively, so a key spelling one of them in another case is skipped.
 var jwkMembers = []string{"kty", "crv", "x", "y", "n", "e", "kid", "alg", "use", "key_ops",
-	"x5c", "x5u", "x5t", "x5t#s256", "d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+	"x5c", "x5u", "x5t", "x5t#S256", "d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
 // ParseJWKS parses a JWK Set and returns only public keys usable for
 // signature verification. Unusable entries are skipped: symmetric keys, use
