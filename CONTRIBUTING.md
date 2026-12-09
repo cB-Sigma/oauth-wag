@@ -7,5 +7,5 @@
 - Never edit `spec/vectors/*.json` by hand; CI regenerates them and fails on a
   difference.
 - Each language directory has its own tests, which include the shared vectors:
-  `python/` (`pytest`), `typescript/` (`npm test`).
+  `python/` (`pytest`), `typescript/` (`npm test`), `rust/` (`cargo test --all-features`).
 - Security-relevant changes get a review against the contract before merging.
