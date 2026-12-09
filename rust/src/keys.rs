@@ -228,11 +228,16 @@ impl KeySource {
         (s.keys.clone(), s.fetched_at, s.attempted_at)
     }
 
+    /// Runs under `refresh`. The attempt is recorded only when the fetch completes, so a
+    /// fetch cancelled mid-flight (the caller's future dropped) does not hold off refetching
+    /// for the refetch interval; a panicking fetcher still counts.
     async fn try_refresh(&self, fetch: &dyn Fetcher, now: f64) -> Option<WagError> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .attempted_at = Some(now);
+        let _on_panic = crate::cimd::PanicAttempt(|| {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .attempted_at = Some(now);
+        });
         let result: Result<Vec<PublicKey>, String> = async {
             let uri = match &self.disc {
                 Some(d) => {
@@ -256,9 +261,10 @@ impl KeySource {
             parse_jwks(&set).map_err(|_| "key endpoint did not return a JWK Set".to_string())
         }
         .await;
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.attempted_at = Some(now);
         match result {
             Ok(keys) => {
-                let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 s.keys = Some(Arc::new(keys));
                 s.fetched_at = Some(now);
                 None
@@ -310,5 +316,53 @@ impl KeySource {
             cands = Self::select(keys.as_deref().map(Vec::as_slice).unwrap_or(&[]), kid, alg);
         }
         Self::found(cands, kid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The first fetch never completes; later ones fail at once.
+    struct Stalls(AtomicUsize);
+
+    impl Fetcher for Stalls {
+        fn get<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
+            if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                Box::pin(std::future::pending())
+            } else {
+                Box::pin(async { Err("down".to_string()) })
+            }
+        }
+    }
+
+    #[test]
+    fn a_cancelled_fetch_is_not_an_attempt() {
+        let src = KeySource::from_parts(
+            "https://issuer.example.com",
+            Some(&KeySourceConfig::JwksUri(
+                "https://issuer.example.com/jwks".into(),
+            )),
+            300.0,
+            30.0,
+        );
+        let fetch = Stalls(AtomicUsize::new(0));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        {
+            let mut f = Box::pin(src.keys_for(Some("k"), "ES256", 1000.0, &fetch));
+            assert!(f.as_mut().poll(&mut cx).is_pending());
+        } // dropped mid-fetch
+        assert_eq!(src.snapshot().2, None);
+        // one second later the fetch is retried (not held off for the refetch interval)
+        let mut f = Box::pin(src.keys_for(Some("k"), "ES256", 1001.0, &fetch));
+        let e = match f.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(r) => r.unwrap_err(),
+            std::task::Poll::Pending => panic!("pending"),
+        };
+        assert_eq!(e.reason, Reason::KeysUnavailable);
+        assert_eq!(fetch.0.load(Ordering::SeqCst), 2);
+        // a completed (failed) fetch does count
+        assert_eq!(src.snapshot().2, Some(1001.0));
     }
 }

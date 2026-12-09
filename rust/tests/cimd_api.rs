@@ -572,6 +572,72 @@ mod safe {
         }
     }
 
+    fn http_200() -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { continue };
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 4096];
+                    let _ = c.read(&mut b);
+                    let _ = c.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    );
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_lookups_under_one_domain_do_not_starve_others() {
+        // Lookups outlive their fetches (getaddrinfo cannot be cancelled); names under one
+        // slow domain may hold at most 8 lookups, so other domains still resolve.
+        let port = http_200();
+        let (now, max) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (n, m) = (now.clone(), max.clone());
+        let lookup: DnsLookup = Arc::new(move |h: &str| {
+            if h.ends_with(".evil.localhost") {
+                let c = n.fetch_add(1, Ordering::SeqCst) + 1;
+                m.fetch_max(c, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1500));
+                n.fetch_sub(1, Ordering::SeqCst);
+            }
+            Ok(vec!["127.0.0.1".parse().unwrap()])
+        });
+        let f = Arc::new(
+            SafeFetcher::with_resolver(
+                5120,
+                Duration::from_millis(300),
+                true,
+                SafeResolver::with_lookup(true, lookup),
+            )
+            .unwrap(),
+        );
+        let tasks: Vec<_> = (0..300)
+            .map(|i| {
+                let f = f.clone();
+                tokio::spawn(async move {
+                    f.get_document(&format!("http://a{i}.evil.localhost:{port}/c"))
+                        .await
+                })
+            })
+            .collect();
+        for t in tasks {
+            let r = t.await.unwrap();
+            assert!(matches!(r, Err(FetchError::Transient(_))), "{r:?}");
+        }
+        // the attacker's lookups are still running; another domain is unaffected
+        assert_eq!(now.load(Ordering::SeqCst), 8);
+        let r = f
+            .get_document(&format!("http://app.localhost:{port}/c"))
+            .await
+            .unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(max.load(Ordering::SeqCst), 8);
+    }
+
     #[tokio::test]
     async fn http_to_non_loopback_refused_even_with_allow_loopback() {
         let (f, _) = fetcher(&[("app.example.com", &["127.0.0.1"])], true);
@@ -1094,5 +1160,57 @@ mod client_keys {
             assert_eq!(e.status_code(), 503);
             assert_eq!(calls, 3);
         }
+    }
+    /// The first fetch never completes; later ones serve the vector's key set.
+    struct StallsOnce {
+        set: Value,
+        calls: AtomicUsize,
+    }
+
+    impl MetadataFetcher for StallsOnce {
+        fn fetch<'a>(
+            &'a self,
+            _url: &'a str,
+        ) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Box::pin(std::future::pending())
+            } else {
+                let out = json(&self.set, "max-age=600");
+                Box::pin(async move { out })
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_key_fetch_is_not_an_attempt() {
+        // An unauthenticated request (here a garbage signature) dropped after one poll, mid
+        // jwks_uri fetch, must not hold off the fetch for the refetch interval.
+        let case = spec_case("ca-jwks-uri");
+        let set = case["http"]["https://app.example.com/oauth/jwks.json"][0]["json"].clone();
+        let keys = Arc::new(StallsOnce {
+            set,
+            calls: AtomicUsize::new(0),
+        });
+        let s = CimdSettings::from_json(&case["settings"]).unwrap();
+        let auth = ClientAuthenticator::new(s, keys.clone(), Arc::new(Fresh)).unwrap();
+        let metadata = ClientMetadata::from_json(&case["metadata"]).unwrap();
+        let t0 = case["steps"][0]["now"].as_f64().unwrap();
+        let good = form(&case);
+        let assertion = good.client_assertion.unwrap();
+        let (input, _) = assertion.rsplit_once('.').unwrap();
+        let bad_assertion = format!("{input}.{}", "A".repeat(86));
+        let bad = ClientAuthForm {
+            client_assertion: Some(&bad_assertion),
+            ..good.clone()
+        };
+        {
+            let mut f = Box::pin(auth.authenticate(&bad, &metadata, Some(t0)));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(std::future::Future::poll(f.as_mut(), &mut cx).is_pending());
+        }
+        assert_eq!(keys.calls.load(Ordering::SeqCst), 1);
+        let r = auth.authenticate(&good, &metadata, Some(t0 + 1.0)).await;
+        assert!(r.unwrap().authenticated);
+        assert_eq!(keys.calls.load(Ordering::SeqCst), 2);
     }
 }

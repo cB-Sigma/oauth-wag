@@ -1091,6 +1091,18 @@ struct KeyState {
     failure: Option<KeyFailure>,
 }
 
+/// Runs its closure when dropped during a panic: records a key fetch attempt whose fetcher
+/// panicked, but not one that was cancelled.
+pub(crate) struct PanicAttempt<F: FnMut()>(pub(crate) F);
+
+impl<F: FnMut()> Drop for PanicAttempt<F> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            (self.0)();
+        }
+    }
+}
+
 /// One client's `jwks_uri` key set (design-cimd.md section 8 step 5), cached for [`cache_ttl`]
 /// and refetched at most once per refetch interval when stale or for an unknown `kid`.
 struct ClientKeys {
@@ -1169,9 +1181,15 @@ impl ClientKeys {
             // Another caller may have fetched while this one waited.
             let (want, _, allowed) = wants(&lock(&self.state));
             if want && allowed {
-                lock(&self.state).tried_at = Some(now);
+                // The attempt is recorded only once the fetch completes: a fetch cancelled
+                // mid-flight (the caller's future dropped) does not count against the rate
+                // limit, so a client cannot be locked out by requests abandoned after one
+                // poll (a panicking fetcher still counts). Concurrent callers wait on
+                // `refresh` and re-check above.
+                let _on_panic = PanicAttempt(|| lock(&self.state).tried_at = Some(now));
                 let outcome = self.fetch(settings, fetcher).await;
                 let mut s = lock(&self.state);
+                s.tried_at = Some(now);
                 match outcome {
                     Ok((keys, ttl)) => {
                         s.keys = Some(Arc::new(keys));
@@ -1948,8 +1966,78 @@ mod safe {
                 .contains("temporary failure")
     }
 
-    /// Most lookups one resolver runs at once (each holds a blocking-pool thread).
-    const MAX_CONCURRENT_LOOKUPS: usize = 32;
+    /// Most lookups one resolver (and its clones) runs at once; each holds a blocking-pool
+    /// thread until `getaddrinfo` returns, even after the fetch that started it gave up.
+    pub(super) const MAX_CONCURRENT_LOOKUPS: usize = 256;
+
+    /// Most of those lookups for one domain (approximated as the host's last two DNS labels),
+    /// so names under one slow, attacker-controlled domain cannot take the global capacity.
+    pub(super) const MAX_CONCURRENT_LOOKUPS_PER_DOMAIN: usize = 8;
+
+    /// The rate-limited domain of `host`: its last two DNS labels (an approximation of the
+    /// registrable domain; `a.b.example.co.uk` and `c.example.co.uk` share `co.uk`).
+    fn lookup_domain(host: &str) -> String {
+        let h = host.trim_end_matches('.').to_ascii_lowercase();
+        match h.rmatch_indices('.').nth(1) {
+            Some((i, _)) => h[i + 1..].to_string(),
+            None => h,
+        }
+    }
+
+    type DomainPermits = Arc<Mutex<HashMap<String, Arc<async_lock::Semaphore>>>>;
+
+    /// The permits one lookup holds: its domain's, then the resolver-wide one. Dropping it
+    /// removes the domain's semaphore once nobody holds or awaits it.
+    struct LookupPermit {
+        domains: DomainPermits,
+        domain: String,
+        sem: Arc<async_lock::Semaphore>,
+        domain_permit: Option<async_lock::SemaphoreGuardArc>,
+        global_permit: Option<async_lock::SemaphoreGuardArc>,
+    }
+
+    impl LookupPermit {
+        /// Waits for both permits; cancelling the wait (the fetch deadline) releases them.
+        async fn acquire(
+            domains: &DomainPermits,
+            global: &Arc<async_lock::Semaphore>,
+            host: &str,
+        ) -> Self {
+            let domain = lookup_domain(host);
+            let sem = lock(domains)
+                .entry(domain.clone())
+                .or_insert_with(|| {
+                    Arc::new(async_lock::Semaphore::new(
+                        MAX_CONCURRENT_LOOKUPS_PER_DOMAIN,
+                    ))
+                })
+                .clone();
+            let mut p = LookupPermit {
+                domains: domains.clone(),
+                domain,
+                sem,
+                domain_permit: None,
+                global_permit: None,
+            };
+            p.domain_permit = Some(p.sem.acquire_arc().await);
+            p.global_permit = Some(global.acquire_arc().await);
+            p
+        }
+    }
+
+    impl Drop for LookupPermit {
+        fn drop(&mut self) {
+            self.global_permit = None;
+            self.domain_permit = None;
+            let mut m = lock(&self.domains);
+            // Clones are made under this lock: the map's, this one, and any waiter's.
+            if m.get(&self.domain)
+                .is_some_and(|s| Arc::ptr_eq(s, &self.sem) && Arc::strong_count(s) <= 2)
+            {
+                m.remove(&self.domain);
+            }
+        }
+    }
 
     /// The SSRF guard's DNS resolver (design-cimd.md section 4), for `reqwest`.
     ///
@@ -1957,13 +2045,19 @@ mod safe {
     /// `allow_loopback`, and a `localhost` name must then resolve only to loopback addresses);
     /// otherwise returns exactly the checked addresses, so the connection goes to one of them
     /// (no second resolution, no DNS rebinding). IP-literal hosts never reach a resolver; the
-    /// [`SafeFetcher`] checks those itself. Lookups run on tokio's blocking pool, at most 32 at
-    /// a time per resolver (and its clones); the fetch deadline still bounds the wait.
+    /// [`SafeFetcher`] checks those itself.
+    ///
+    /// Lookups run on tokio's blocking pool, at most 256 at a time per resolver (and its
+    /// clones) and at most 8 at a time per domain (a host's last two DNS labels), so slow
+    /// lookups under one domain cannot starve the others. A lookup holds its permits until
+    /// it returns, even after its fetch gave up; a fetch that gets no permit before its
+    /// deadline fails as transient without starting a lookup.
     #[derive(Clone)]
     pub struct SafeResolver {
         allow_loopback: bool,
         lookup: DnsLookup,
         permits: Arc<async_lock::Semaphore>,
+        domains: DomainPermits,
     }
 
     impl std::fmt::Debug for SafeResolver {
@@ -1986,6 +2080,7 @@ mod safe {
                 allow_loopback,
                 lookup,
                 permits: Arc::new(async_lock::Semaphore::new(MAX_CONCURRENT_LOOKUPS)),
+                domains: Arc::default(),
             }
         }
 
@@ -2017,7 +2112,9 @@ mod safe {
                 if is_loopback_name(&host.to_ascii_lowercase()) && !this.allow_loopback {
                     return Err(Box::new(Refused("localhost is never fetched".into())) as BoxError);
                 }
-                let permit = this.permits.acquire_arc().await;
+                // No permit before the fetch deadline: reqwest drops this future, nothing is
+                // spawned, and the fetch fails as a (transient) timeout.
+                let permit = LookupPermit::acquire(&this.domains, &this.permits, &host).await;
                 let (lookup, h) = (this.lookup.clone(), host.clone());
                 let addrs = tokio::task::spawn_blocking(move || {
                     let _permit = permit; // held until the lookup returns, even if abandoned
@@ -2167,10 +2264,7 @@ mod safe {
                 if let Some(io) = s.downcast_ref::<std::io::Error>() {
                     if matches!(
                         io.kind(),
-                        K::ConnectionRefused
-                            | K::ConnectionReset
-                            | K::ConnectionAborted
-                            | K::TimedOut
+                        K::ConnectionRefused | K::ConnectionReset | K::TimedOut
                     ) {
                         transient = true;
                     }
