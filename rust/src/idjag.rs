@@ -483,7 +483,12 @@ impl IdJagRegistration {
             ("email_verified", self.trust_email, "trust_email"),
             ("aud_sub", self.trust_aud_sub, "trust_aud_sub"),
         ] {
-            if !trusted && policy.claims.as_ref().is_some_and(|c| c.contains_key(claim)) {
+            if !trusted
+                && policy
+                    .claims
+                    .as_ref()
+                    .is_some_and(|c| c.contains_key(claim))
+            {
                 return err(
                     C::PolicyInvalid,
                     format!("policy claims name {claim} without {flag}"),
@@ -780,9 +785,7 @@ impl IdJagVerifierBuilder {
             replay: self
                 .replay
                 .unwrap_or_else(|| Arc::new(MemoryReplayStore::default())),
-            fetcher: self
-                .fetcher
-                .unwrap_or_else(crate::verify::default_fetcher),
+            fetcher: self.fetcher.unwrap_or_else(crate::verify::default_fetcher),
         })
     }
 }
@@ -1068,9 +1071,10 @@ impl IdJagVerifier {
             ));
         }
         // 16
-        let pol = reg.policy.as_ref().ok_or_else(|| {
-            refuse(Reason::AgentNotAllowed, "no policy")
-        })?;
+        let pol = reg
+            .policy
+            .as_ref()
+            .ok_or_else(|| refuse(Reason::AgentNotAllowed, "no policy"))?;
         if pol
             .clients
             .as_ref()
@@ -1190,7 +1194,10 @@ fn grant_scope_of(
 ) -> Result<String, WagError> {
     let requested = split(request_scope);
     let asserted = split(grant_scope);
-    let allowed = pol.scopes.as_ref().map(|s| s.iter().collect::<HashSet<_>>());
+    let allowed = pol
+        .scopes
+        .as_ref()
+        .map(|s| s.iter().collect::<HashSet<_>>());
     let is_allowed = |s: &String| allowed.as_ref().is_none_or(|a| a.contains(s));
     if !requested.is_empty() {
         // Unlike WAG: without a scope claim the IdP authorized nothing beyond default_scope.
@@ -1328,8 +1335,7 @@ pub fn sign_idjag(key: &SigningKey, o: &IdJagSignOptions) -> Result<String, Argu
         return bad("jti must be a non-empty string");
     }
     let mut seen = HashSet::new();
-    if o
-        .resource
+    if o.resource
         .iter()
         .any(|r| r.is_empty() || !seen.insert(r.as_str()))
     {

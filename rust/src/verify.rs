@@ -394,10 +394,16 @@ pub(crate) fn check_subject_policy(
     who: &str,
 ) -> Result<(), WagError> {
     if subjects.is_some_and(|l| !l.iter().any(|x| x == sub)) {
-        return fail(Reason::AgentNotAllowed, format!("this {who} is not allowed"));
+        return fail(
+            Reason::AgentNotAllowed,
+            format!("this {who} is not allowed"),
+        );
     }
     if prefix.is_some_and(|p| !sub.starts_with(p)) {
-        return fail(Reason::AgentNotAllowed, format!("this {who} is not allowed"));
+        return fail(
+            Reason::AgentNotAllowed,
+            format!("this {who} is not allowed"),
+        );
     }
     for (name, allowed) in claims.into_iter().flatten() {
         if !claim_matches(c.get(name), allowed) {

@@ -727,7 +727,9 @@ pub(crate) fn check_unambiguous_pins(
             if !ok {
                 return Err(ConfigError::new(
                     C::IssuerAmbiguous,
-                    format!("registrations {a_id} and {b_id} for {a_iss} could match the same grant"),
+                    format!(
+                        "registrations {a_id} and {b_id} for {a_iss} could match the same grant"
+                    ),
                 ));
             }
         }

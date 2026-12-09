@@ -89,7 +89,10 @@ fn compare(i: usize, exp: &Value, out: Result<IdJagGrant, WagError>) -> Result<(
                 return Err(format!("step {i}: user {:?}", g.user));
             }
             if g.client_id != exp["client_id"] || g.scope != exp["scope"] {
-                return Err(format!("step {i}: client {} scope {:?}", g.client_id, g.scope));
+                return Err(format!(
+                    "step {i}: client {} scope {:?}",
+                    g.client_id, g.scope
+                ));
             }
             if Value::from(g.resources.clone()) != exp["resources"] {
                 return Err(format!("step {i}: resources {:?}", g.resources));
@@ -119,7 +122,10 @@ fn compare(i: usize, exp: &Value, out: Result<IdJagGrant, WagError>) -> Result<(
         (false, Ok(_)) => Err(format!("step {i}: accepted, expected {}", exp["reason"])),
         (false, Err(e)) => {
             let actor = &reasons[exp["reason"].as_str().unwrap()]["actor"];
-            if e.reason.as_str() != exp["reason"] || e.error() != exp["error"] || e.actor().as_str() != actor {
+            if e.reason.as_str() != exp["reason"]
+                || e.error() != exp["error"]
+                || e.actor().as_str() != actor
+            {
                 return Err(format!(
                     "step {i}: {} {} {} ({}), expected {} {} {}",
                     e.reason.as_str(),
@@ -152,7 +158,10 @@ async fn run_case(case: &Value, mode: Mode) -> Result<(), String> {
             client_id: r["client_id"].as_str(),
             resource: r.get("resource").and_then(Value::as_str),
             scope: r.get("scope").and_then(Value::as_str),
-            actor_token: r.get("actor_token").and_then(Value::as_bool).unwrap_or(false),
+            actor_token: r
+                .get("actor_token")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             dpop: r.get("dpop").and_then(Value::as_bool).unwrap_or(false),
             now: step["now"].as_f64(),
         };
@@ -226,7 +235,12 @@ fn dispatch_vectors() {
             "idjag" => Dispatch::IdJag,
             _ => Dispatch::None,
         };
-        assert_eq!(dispatch(c["assertion"].as_str().unwrap()), want, "{}", c["id"]);
+        assert_eq!(
+            dispatch(c["assertion"].as_str().unwrap()),
+            want,
+            "{}",
+            c["id"]
+        );
     }
 }
 
@@ -296,7 +310,11 @@ async fn sign_vectors() {
         }
         let token = out.unwrap_or_else(|e| panic!("{id}: {e}"));
         let got: Vec<&str> = token.split('.').collect();
-        let want: Vec<&str> = case["expect"]["token"].as_str().unwrap().split('.').collect();
+        let want: Vec<&str> = case["expect"]["token"]
+            .as_str()
+            .unwrap()
+            .split('.')
+            .collect();
         // Header and payload compared as JSON objects (member order is not part of the
         // contract; serde_json orders members by name), the signature by verifying it.
         assert_eq!(decode(got[0]), decode(want[0]), "{id} header");

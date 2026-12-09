@@ -28,13 +28,13 @@
 //! Failures are [`WagError`]s mapped with the CIMD reason table ([`Profile::Cimd`]):
 //! `invalid_client`, with `client_metadata_unavailable` as HTTP 503.
 
+use crate::config::KeySourceConfig;
 use crate::config::{check_issuer_url, host as url_host, tail as url_tail};
 use crate::errors::{ConfigError, ConfigErrorCode as C, Profile, Reason, WagError};
 use crate::jose::{is_supported_alg, parse_compact, PublicKey, PRIVATE_MEMBERS};
 use crate::keys::{BoxFuture, Fetcher, KeySource};
 use crate::replay::ReplayStore;
 use crate::verify::{json_int, norm_typ, now_unix, num};
-use crate::config::KeySourceConfig;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -147,10 +147,9 @@ impl CimdSettings {
                 format!("unknown setting {k}"),
             ));
         }
-        if let Some((k, _)) = o
-            .iter()
-            .find(|(k, v)| v.is_null() && !["token_endpoint", "allowed_hosts"].contains(&k.as_str()))
-        {
+        if let Some((k, _)) = o.iter().find(|(k, v)| {
+            v.is_null() && !["token_endpoint", "allowed_hosts"].contains(&k.as_str())
+        }) {
             return Err(ConfigError::new(
                 C::VerifierInvalid,
                 format!("{k} must not be null"),
@@ -289,7 +288,9 @@ impl CimdSettings {
             || self.max_cache_ttl < 1
             || self.max_assertion_lifetime < 1
         {
-            return bad("max_document_bytes, cache TTLs and max_assertion_lifetime must be at least 1");
+            return bad(
+                "max_document_bytes, cache TTLs and max_assertion_lifetime must be at least 1",
+            );
         }
         if !(0.0..=86400.0).contains(&self.min_fetch_interval) {
             return bad("min_fetch_interval must be a number of seconds in [0, 86400]");
@@ -315,7 +316,11 @@ fn in_v4(ip: Ipv4Addr, net: [u8; 4], len: u32) -> bool {
 }
 
 fn in_v6(ip: Ipv6Addr, net: Ipv6Addr, len: u32) -> bool {
-    let mask = if len == 0 { 0 } else { u128::MAX << (128 - len) };
+    let mask = if len == 0 {
+        0
+    } else {
+        u128::MAX << (128 - len)
+    };
     u128::from(ip) & mask == u128::from(net) & mask
 }
 
@@ -338,20 +343,20 @@ const SPECIAL_V4: &[([u8; 4], u32)] = &[
 ];
 
 const SPECIAL_V6: &[([u16; 8], u32)] = &[
-    ([0, 0, 0, 0, 0, 0, 0, 0], 96),          // ::, ::1 and IPv4-compatible ::a.b.c.d
-    ([0, 0, 0, 0, 0xffff, 0, 0, 0], 96),     // ::ffff:0:0:0/96
-    ([0x64, 0xff9b, 0, 0, 0, 0, 0, 0], 96),  // 64:ff9b::/96
-    ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),  // 64:ff9b:1::/48
-    ([0x100, 0, 0, 0, 0, 0, 0, 0], 64),      // 100::/64
-    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23),     // 2001::/23
+    ([0, 0, 0, 0, 0, 0, 0, 0], 96), // ::, ::1 and IPv4-compatible ::a.b.c.d
+    ([0, 0, 0, 0, 0xffff, 0, 0, 0], 96), // ::ffff:0:0:0/96
+    ([0x64, 0xff9b, 0, 0, 0, 0, 0, 0], 96), // 64:ff9b::/96
+    ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48), // 64:ff9b:1::/48
+    ([0x100, 0, 0, 0, 0, 0, 0, 0], 64), // 100::/64
+    ([0x2001, 0, 0, 0, 0, 0, 0, 0], 23), // 2001::/23
     ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32), // 2001:db8::/32
-    ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16),     // 2002::/16
-    ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20),     // 3fff::/20
-    ([0x5f00, 0, 0, 0, 0, 0, 0, 0], 16),     // 5f00::/16
-    ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7),      // fc00::/7
-    ([0xfe80, 0, 0, 0, 0, 0, 0, 0], 10),     // fe80::/10
-    ([0xfec0, 0, 0, 0, 0, 0, 0, 0], 10),     // fec0::/10
-    ([0xff00, 0, 0, 0, 0, 0, 0, 0], 8),      // ff00::/8
+    ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16), // 2002::/16
+    ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20), // 3fff::/20
+    ([0x5f00, 0, 0, 0, 0, 0, 0, 0], 16), // 5f00::/16
+    ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7), // fc00::/7
+    ([0xfe80, 0, 0, 0, 0, 0, 0, 0], 10), // fe80::/10
+    ([0xfec0, 0, 0, 0, 0, 0, 0, 0], 10), // fec0::/10
+    ([0xff00, 0, 0, 0, 0, 0, 0, 0], 8), // ff00::/8
 ];
 
 /// IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) as their IPv4 address.
@@ -567,7 +572,12 @@ impl ClientMetadata {
         let list = |k: &str, d: &[&str]| -> Vec<String> {
             v.get(k)
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
                 .unwrap_or_else(|| d.iter().map(|x| x.to_string()).collect())
         };
         Ok(ClientMetadata {
@@ -703,7 +713,11 @@ pub fn validate_document(
         return invalid("jwks and jwks_uri are mutually exclusive");
     }
     if let Some(j) = jwks {
-        let Some(keys) = j.get("keys").and_then(Value::as_array).filter(|_| j.is_object()) else {
+        let Some(keys) = j
+            .get("keys")
+            .and_then(Value::as_array)
+            .filter(|_| j.is_object())
+        else {
             return invalid("jwks must be a JWK Set object");
         };
         for k in keys {
@@ -1163,13 +1177,14 @@ async fn authenticate_with(
         Some(_) => return invalid("kid must be a non-empty string"),
     };
     // 5
-    let keys: Vec<PublicKey> = source
-        .keys_for(kid, alg, now, fetcher)
-        .await
-        .map_err(|e| match e.reason {
-            Reason::KeysUnavailable => refuse(Reason::KeysUnavailable, e.detail),
-            _ => refuse(Reason::ClientAssertionInvalid, e.detail),
-        })?;
+    let keys: Vec<PublicKey> =
+        source
+            .keys_for(kid, alg, now, fetcher)
+            .await
+            .map_err(|e| match e.reason {
+                Reason::KeysUnavailable => refuse(Reason::KeysUnavailable, e.detail),
+                _ => refuse(Reason::ClientAssertionInvalid, e.detail),
+            })?;
     if !keys
         .iter()
         .any(|k| k.verify(alg, &p.signing_input, &p.signature))
@@ -1186,9 +1201,10 @@ async fn authenticate_with(
         return invalid("the client_id parameter does not match the assertion");
     }
     // 7: a single string (draft-ietf-oauth-rfc7523bis)
-    let aud_ok = c.get("aud").and_then(Value::as_str).is_some_and(|a| {
-        a == settings.issuer || settings.token_endpoint.as_deref() == Some(a)
-    });
+    let aud_ok = c
+        .get("aud")
+        .and_then(Value::as_str)
+        .is_some_and(|a| a == settings.issuer || settings.token_endpoint.as_deref() == Some(a));
     if !aud_ok {
         return invalid("aud must be a single string naming this authorization server");
     }
@@ -1421,7 +1437,8 @@ impl Resolver {
             c.entries.remove(client_id);
         }
         if c.failures.len() >= self.max_entries {
-            c.failures.retain(|_, f| now < f.at + self.settings.min_fetch_interval);
+            c.failures
+                .retain(|_, f| now < f.at + self.settings.min_fetch_interval);
             if c.failures.len() >= self.max_entries {
                 c.failures.clear();
             }

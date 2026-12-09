@@ -59,7 +59,12 @@ fn settings_of(entry: &Value, default: &CimdSettings) -> CimdSettings {
     }
 }
 
-fn check_error(reasons: &Value, e: &WagError, reason: &str, error: Option<&str>) -> Result<(), String> {
+fn check_error(
+    reasons: &Value,
+    e: &WagError,
+    reason: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
     let want = &reasons[reason];
     let error = error.unwrap_or_else(|| want["error"].as_str().unwrap());
     if e.reason.as_str() != reason || e.error() != error || e.actor().as_str() != want["actor"] {
@@ -225,7 +230,10 @@ fn client_assertion_replay_key_vectors() {
     let v = spec("vectors/cimd.json");
     for k in v["client_assertion_replay_keys"].as_array().unwrap() {
         assert_eq!(
-            client_assertion_replay_key(k["client_id"].as_str().unwrap(), k["jti"].as_str().unwrap()),
+            client_assertion_replay_key(
+                k["client_id"].as_str().unwrap(),
+                k["jti"].as_str().unwrap()
+            ),
             k["key"].as_str().unwrap()
         );
     }
@@ -258,14 +266,24 @@ async fn run_assertion_case(v: &Value, case: &Value, mode: Mode) -> Result<(), S
             client_assertion_type: f.get("client_assertion_type").and_then(Value::as_str),
             client_assertion: f.get("client_assertion").and_then(Value::as_str),
             client_secret: f.get("client_secret").and_then(Value::as_str),
-            authorization: f.get("authorization").and_then(Value::as_bool).unwrap_or(false),
+            authorization: f
+                .get("authorization")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         };
         let now = step["now"].as_f64();
         let out = match mode {
             Mode::Authenticator => auth.authenticate(&form, &metadata, now).await,
             Mode::Function => {
-                authenticate_client(&form, &metadata, &settings, http.as_ref(), store.as_ref(), now)
-                    .await
+                authenticate_client(
+                    &form,
+                    &metadata,
+                    &settings,
+                    http.as_ref(),
+                    store.as_ref(),
+                    now,
+                )
+                .await
             }
         };
         let exp = &step["expect"];
@@ -273,7 +291,9 @@ async fn run_assertion_case(v: &Value, case: &Value, mode: Mode) -> Result<(), S
             (true, Ok(c)) if c == exp["client_id"] => {}
             (true, Ok(c)) => return Err(format!("step {i}: client {c}")),
             (true, Err(e)) => return Err(format!("step {i}: refused {e}")),
-            (false, Ok(_)) => return Err(format!("step {i}: accepted, expected {}", exp["reason"])),
+            (false, Ok(_)) => {
+                return Err(format!("step {i}: accepted, expected {}", exp["reason"]))
+            }
             (false, Err(e)) => check_error(
                 &v["reasons"],
                 &e,
