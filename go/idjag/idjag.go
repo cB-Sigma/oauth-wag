@@ -453,17 +453,17 @@ func (v *Verifier) Verify(ctx context.Context, assertion string, req Request) (*
 
 // Consume spends the grant's jti (step 19). It returns a replay refusal if it
 // was already spent and fails closed (replay_unavailable) if the store errors.
-// It is a no-op when single use is disabled.
+// The time is re-checked first (expired), also when single use is disabled.
 func (v *Verifier) Consume(ctx context.Context, r *Result) error {
 	if r == nil {
 		return errors.New("idjag: Consume called with a nil result")
 	}
-	if !v.singleUse {
-		return nil
-	}
 	until := r.ExpiresAt.Add(v.skew)
 	if !v.now().Before(until) {
 		return refuse(wag.ReasonExpired, "the grant has expired")
+	}
+	if !v.singleUse {
+		return nil
 	}
 	fresh, err := v.replay.Claim(ctx, ReplayKey(r), until)
 	if err != nil {

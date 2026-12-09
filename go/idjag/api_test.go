@@ -113,6 +113,34 @@ func TestConsumeRechecksTime(t *testing.T) {
 	}
 }
 
+func TestConsumeRechecksTimeWithoutReplay(t *testing.T) {
+	f := newFixture(t, idjag.Registration{ID: "corp", Issuer: idp, Policy: &idjag.Policy{}})
+	src, _ := keys.NewStatic(mustJWKS(t, f.key))
+	v, err := idjag.New(idjag.Options{Issuer: as, Resources: []string{res}, DisableReplay: true,
+		ClockSkew: 30 * time.Second, MaxLifetime: 300 * time.Second, Now: f.now},
+		[]idjag.Registration{{ID: "corp", Issuer: idp, Keys: src, Policy: &idjag.Policy{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := v.Check(context.Background(), f.sign(t, idjag.WithTTL(60*time.Second)), idjag.Request{ClientID: ptr(client)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(time.Hour)
+	if err := v.Consume(context.Background(), r); wag.AsError(err).Reason != wag.ReasonExpired {
+		t.Fatalf("%v; want expired even with single use disabled", err)
+	}
+}
+
+func mustJWKS(t *testing.T, k jose.JSONWebKey) []byte {
+	t.Helper()
+	b, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k.Public()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestRequestChecksComeFirst(t *testing.T) {
 	f := newFixture(t, idjag.Registration{ID: "corp", Issuer: idp, Policy: &idjag.Policy{}})
 	_, err := f.v.Check(context.Background(), "not a jwt", idjag.Request{})
