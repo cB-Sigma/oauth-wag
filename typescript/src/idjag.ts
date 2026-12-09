@@ -33,7 +33,7 @@ import { defaultFetcher, KeySource, type Fetcher } from "./keys.js";
 import { IDJAG_GRANT_PROFILE } from "./metadata.js";
 import { MemoryReplayStore, replayKey, type ReplayStore } from "./replay.js";
 import { MAX_TTL } from "./sign.js";
-import { MAX_CLOCK_SKEW, WAG_TYP, claimMatches, has, isNum, normTyp, req, reqNum, reqStr, splitScope } from "./verify.js";
+import { MAX_CLOCK_SKEW, WAG_TYP, checkRequestParams, claimMatches, has, isNum, normTyp, req, reqNum, reqStr, splitScope } from "./verify.js";
 
 export { IDJAG_GRANT_PROFILE, IDJAG_REASONS };
 export type { IdJagReason };
@@ -432,8 +432,10 @@ export class IdJagVerifier {
   /**
    * Run every check except spending the `jti` (steps 0-18). Rejects with WagError. Call
    * {@link consume} once the request is otherwise accepted.
+   * @throws TypeError if `request.scope` or `request.resource` is not a string, null or undefined.
    */
   async check(assertion: string, request: IdJagRequest): Promise<IdJagGrant> {
+    checkRequestParams(request);
     const now = request?.now ?? this.clock();
     try {
       const p = this.beforeKeys(assertion, request);
@@ -771,6 +773,7 @@ export async function signIdJag(key: SigningKey, o: SignIdJagOptions): Promise<s
     }
   }
   const extra = { ...(o.claims ?? {}) };
+  if (Object.prototype.hasOwnProperty.call(extra, "__proto__")) throw new SignError("claims cannot set __proto__");
   const bad = Object.keys(extra).filter((k) => NAMED_CLAIMS.has(k));
   if (bad.length > 0) throw new SignError(`claims cannot set ${bad.sort().join(", ")} (pass named claims as options)`);
   const iat = Math.floor(o.now ?? Date.now() / 1000);

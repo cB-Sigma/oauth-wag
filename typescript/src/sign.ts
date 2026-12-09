@@ -53,6 +53,7 @@ export async function sign(key: SigningKey, o: SignOptions): Promise<string> {
     throw new SignError(`nickname must be at most ${MAX_NICKNAME} characters`);
   }
   const extra = { ...(o.claims ?? {}) };
+  if (Object.prototype.hasOwnProperty.call(extra, "__proto__")) throw new SignError("claims cannot set __proto__");
   const bad = Object.keys(extra).filter((k) => RESERVED_CLAIMS.has(k));
   if (bad.length > 0) throw new SignError(`claims cannot set ${bad.sort().join(", ")}`);
   if ("scope" in extra || "nickname" in extra) throw new SignError("pass scope and nickname as options");

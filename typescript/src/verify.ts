@@ -152,8 +152,12 @@ export class Verifier {
     });
   }
 
-  /** Verify a grant from a token request. Rejects with WagError on refusal. */
+  /**
+   * Verify a grant from a token request. Rejects with WagError on refusal.
+   * @throws TypeError if `req.scope` or `req.resource` is not a string, null or undefined.
+   */
   async verify(assertion: string, req: VerifyRequest = {}): Promise<VerifiedGrant> {
+    checkRequestParams(req);
     const now = req.now ?? this.clock();
     let grant: VerifiedGrant;
     let key: string;
@@ -369,6 +373,20 @@ export function claimMatches(value: unknown, allowed: readonly string[], present
   if (typeof value === "string") return allowed.includes(value);
   if (Array.isArray(value)) return value.some((v) => typeof v === "string" && allowed.includes(v));
   return false;
+}
+
+/**
+ * The request's `scope` and `resource` must be strings, null or absent. Anything else is a bug in
+ * the caller (form parameters are strings), so it throws rather than refusing the client.
+ * @throws TypeError naming the bad field.
+ */
+export function checkRequestParams(req: { scope?: unknown; resource?: unknown } | null | undefined): void {
+  for (const name of ["scope", "resource"] as const) {
+    const v = req?.[name];
+    if (v !== undefined && v !== null && typeof v !== "string") {
+      throw new TypeError(`request.${name} must be a string, null or undefined (got ${Array.isArray(v) ? "array" : typeof v})`);
+    }
+  }
 }
 
 /** Split on U+0020, drop empty tokens, dedupe keeping the first (linear time). */

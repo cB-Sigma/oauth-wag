@@ -330,7 +330,13 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
     // Hard deadline for the whole exchange: destroy the socket whatever stage it is in.
     const timer = setTimeout(() => finish(new FetchTimeout()), o.timeoutMs);
 
-    const lookup = (_hostname: string, options: { all?: boolean } | number | undefined, cb: LookupCallback) => {
+    const lookup = (_hostname: string, options: { all?: boolean } | number | undefined, callback: LookupCallback) => {
+      // Call back at most once: if the callback throws inside .then, .catch must not call it again.
+      let called = false;
+      const cb: LookupCallback = (...args) => {
+        called = true;
+        callback(...args);
+      };
       resolve(host).then(
         (addrs) => {
           checkAddresses(host, addrs, o.allowLoopback);
@@ -339,6 +345,7 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
           else cb(null, list[0]!.address, list[0]!.family);
         },
       ).catch((e: unknown) => {
+        if (called) return; // the callback itself threw: it has had its answer
         const err = e instanceof Error ? e : new Error(String(e));
         refusal = isTransientFetchError(err) ? undefined : err instanceof FetchRefused ? err : new FetchRefused(`resolving the host failed (${codeOf(err) ?? err.name})`);
         cb(err);

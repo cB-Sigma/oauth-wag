@@ -935,17 +935,24 @@ export class ClientAuthenticator {
 
 export interface AuthenticateClientOptions extends AuthenticateOptions {
   fetcher?: Fetcher;
-  /** Pass a shared store: without one, assertions are not single use across calls. */
-  replayStore?: ReplayStore;
+  /** Required: the store that makes assertions single use across calls (shared by every call). */
+  replayStore: ReplayStore;
 }
 
-/** One-off {@link ClientAuthenticator.authenticate} (no `jwks_uri` caching across calls). */
+/**
+ * One-off {@link ClientAuthenticator.authenticate} (no `jwks_uri` caching across calls).
+ * `opts.replayStore` is required: a store per call would let the same assertion authenticate twice.
+ * @throws ConfigError `verifier_invalid` when `opts.replayStore` is missing.
+ */
 export function authenticateClient(
   form: ClientAuthForm,
   metadata: ClientMetadata,
   settings: CimdSettingsInput | CimdSettings,
-  opts: AuthenticateClientOptions = {},
+  opts: AuthenticateClientOptions,
 ): Promise<ClientAuthResult> {
+  if (opts?.replayStore === undefined || opts.replayStore === null) {
+    throw new ConfigError("verifier_invalid", "authenticateClient needs opts.replayStore (one store shared by every call)");
+  }
   const { fetcher, replayStore, ...rest } = opts;
   return new ClientAuthenticator(settings, { fetcher, replayStore }).authenticate(form, metadata, rest);
 }

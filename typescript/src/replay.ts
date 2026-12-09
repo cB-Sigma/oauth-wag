@@ -41,13 +41,35 @@ export async function netstringDigest(...items: (string | null)[]): Promise<stri
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** In-process store; correct only when one process verifies grants. Refuses (throws) when full. */
+/**
+ * In-process store; correct only when one process verifies grants. Refuses (throws, so verifiers
+ * answer `replay_unavailable`) when full of live entries.
+ *
+ * Entries are kept in insertion order with their expiry times, and expired entries are evicted
+ * from the front on each insert, so an insert costs amortised O(1). TTLs are bounded and similar,
+ * so the front is nearly always the oldest expiry; a full scan for expired entries behind a
+ * longer-lived one runs only when the store is full, at most once per second.
+ *
+ * A bounded in-memory store can be filled by anyone able to mint valid assertions with fresh
+ * `jti`s (for example a CIMD client hosting its own keys), which denies service to every client
+ * sharing it. Production deployments should use a shared store such as {@link RedisReplayStore}
+ * and rate-limit the token endpoint per client.
+ */
 export class MemoryReplayStore implements ReplayStore {
   private readonly expiry = new Map<string, number>();
+  private lastFullPurge = -Infinity;
   constructor(
     private readonly maxEntries = 1_000_000,
     private readonly clock: () => number = () => performance.now() / 1000,
   ) {}
+
+  /** Drop expired entries from the front (oldest insertions) until a live one. */
+  private evictFront(now: number): void {
+    for (const [k, exp] of this.expiry) {
+      if (exp > now) break;
+      this.expiry.delete(k);
+    }
+  }
 
   private purge(now: number): void {
     for (const [k, exp] of this.expiry) if (exp <= now) this.expiry.delete(k);
@@ -55,9 +77,16 @@ export class MemoryReplayStore implements ReplayStore {
 
   async insertIfAbsent(key: string, ttl: number): Promise<boolean> {
     const now = this.clock();
-    if (this.expiry.size >= this.maxEntries || this.expiry.size % 1024 === 0) this.purge(now);
+    this.evictFront(now);
     const exp = this.expiry.get(key);
-    if (exp !== undefined && exp > now) return false;
+    if (exp !== undefined) {
+      if (exp > now) return false;
+      this.expiry.delete(key); // re-inserted below, at the back
+    }
+    if (this.expiry.size >= this.maxEntries && now - this.lastFullPurge >= 1) {
+      this.lastFullPurge = now;
+      this.purge(now);
+    }
     if (this.expiry.size >= this.maxEntries) throw new Error("replay store is full");
     this.expiry.set(key, now + Math.max(1, Math.floor(ttl)));
     return true;

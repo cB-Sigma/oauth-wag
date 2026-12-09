@@ -61,6 +61,19 @@ export function discoveryUrl(issuer: string, kind: "openid" | "oauth"): string {
 
 class Unavailable extends Error {}
 
+/** `fetcher(url)`, rejecting with Unavailable if it has not settled within `ms`. */
+async function fetchWithDeadline(fetcher: Fetcher, url: string, ms: number): Promise<HttpResponse> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Unavailable(`fetch did not complete within ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(() => fetcher(url)), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Where a key source reads keys from: the key fields of a registration. */
 export type KeySourceConfig = Pick<ResolvedRegistration, "issuer" | "jwks" | "jwks_uri" | "discovery">;
 
@@ -97,6 +110,8 @@ export class KeySource {
     readonly reg: KeySourceConfig,
     private readonly cacheTtl: number,
     private readonly refetchInterval: number,
+    /** Deadline for each fetch, so an injected fetcher that never settles cannot stall later refreshes. */
+    private readonly fetchDeadlineMs: number = FETCH_TIMEOUT_MS,
   ) {
     if (reg.jwks !== undefined) this.staticKeys = parseJwks(reg.jwks);
   }
@@ -111,8 +126,9 @@ export class KeySource {
   }
 
   /** Attempt a refresh; returns the error instead of throwing. */
-  private async refresh(fetch: Fetcher, now: number): Promise<JoseError | undefined> {
+  private async refresh(fetcher: Fetcher, now: number): Promise<JoseError | undefined> {
     this.attemptedAt = now;
+    const fetch = (url: string) => fetchWithDeadline(fetcher, url, this.fetchDeadlineMs);
     let [disc, jwksUri] = this.urls();
     try {
       if (disc !== undefined) {
