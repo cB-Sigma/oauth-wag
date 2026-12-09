@@ -27,6 +27,7 @@
 #![warn(missing_debug_implementations)]
 
 mod b64;
+pub mod cimd;
 mod config;
 mod errors;
 pub mod idjag;

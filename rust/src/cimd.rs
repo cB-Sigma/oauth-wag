@@ -1511,7 +1511,7 @@ impl Resolver {
 }
 
 #[cfg(feature = "reqwest")]
-pub use safe::{SafeFetcher, SafeResolver};
+pub use safe::{DnsLookup, SafeFetcher, SafeResolver};
 
 #[cfg(feature = "reqwest")]
 mod safe {
@@ -1536,7 +1536,7 @@ mod safe {
     impl std::error::Error for Refused {}
 
     /// A host-name lookup returning every address (A and AAAA).
-    pub type Lookup = Arc<dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync>;
+    pub type DnsLookup = Arc<dyn Fn(&str) -> std::io::Result<Vec<IpAddr>> + Send + Sync>;
 
     fn system_lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
         Ok((host, 0)
@@ -1577,7 +1577,7 @@ mod safe {
     #[derive(Clone)]
     pub struct SafeResolver {
         allow_loopback: bool,
-        lookup: Lookup,
+        lookup: DnsLookup,
     }
 
     impl std::fmt::Debug for SafeResolver {
@@ -1595,7 +1595,7 @@ mod safe {
         }
 
         /// A custom lookup (tests, or another DNS client).
-        pub fn with_lookup(allow_loopback: bool, lookup: Lookup) -> Self {
+        pub fn with_lookup(allow_loopback: bool, lookup: DnsLookup) -> Self {
             SafeResolver {
                 allow_loopback,
                 lookup,
@@ -1732,11 +1732,10 @@ mod safe {
             if !u.username().is_empty() || u.password().is_some() || u.fragment().is_some() {
                 return refused("not a fetchable URL (userinfo or fragment)");
             }
-            let host = match u.host() {
-                Some(url::Host::Domain(d)) => d.to_ascii_lowercase(),
-                Some(url::Host::Ipv4(ip)) => ip.to_string(),
-                Some(url::Host::Ipv6(ip)) => format!("[{ip}]"),
-                None => return refused("no host"),
+            // The parsed host, as reqwest will connect to it (IPv6 in brackets).
+            let host = match u.host_str() {
+                Some(h) if !h.is_empty() => h.to_ascii_lowercase(),
+                _ => return refused("no host"),
             };
             let loopback = is_loopback_host(&host);
             match u.scheme() {
