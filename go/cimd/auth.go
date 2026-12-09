@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -235,10 +236,17 @@ func (a *Authenticator) authenticate(ctx context.Context, form url.Values, autho
 	if hasParamClient && paramClient != cid {
 		return invalid("the client_id parameter does not match the assertion")
 	}
-	// 7. aud: one string, the issuer or the token endpoint.
+	// 7. aud: the issuer as the sole value, a string or a one-element array
+	// (draft-ietf-oauth-rfc7523bis section 4); never the token endpoint.
 	aud, ok := wag.JSONString(c["aud"])
-	if !ok || (aud != a.s.Issuer && (a.s.TokenEndpoint == "" || aud != a.s.TokenEndpoint)) {
-		return invalid("aud must be a single string naming this authorization server")
+	if !ok {
+		var one []json.RawMessage
+		if json.Unmarshal(c["aud"], &one) == nil && len(one) == 1 {
+			aud, ok = wag.JSONString(one[0])
+		}
+	}
+	if !ok || aud != a.s.Issuer {
+		return invalid("aud must be this authorization server's issuer as its sole value")
 	}
 	// 8. time
 	exp, ok := wag.JSONNumber(c["exp"])

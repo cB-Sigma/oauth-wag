@@ -30,7 +30,8 @@ export interface ParsedJws {
   signature: Uint8Array;
 }
 
-function parseObject(raw: Uint8Array, what: string): Record<string, unknown> {
+/** Strict UTF-8 I-JSON object; anything else throws JoseError("malformed"). */
+export function parseJsonObject(raw: Uint8Array, what: string): Record<string, unknown> {
   let v: unknown;
   try {
     v = parseStrictJson(utf8Strict.decode(raw));
@@ -56,12 +57,12 @@ export function parseCompact(token: string): ParsedJws {
   } catch {
     throw new JoseError("malformed", "assertion segment is not unpadded base64url");
   }
-  const header = parseObject(raw[0]!, "JOSE header");
+  const header = parseJsonObject(raw[0]!, "JOSE header");
   const refused = REFUSED_HEADERS.find((h) => Object.prototype.hasOwnProperty.call(header, h));
   if (refused) throw new JoseError("malformed", `header parameter ${refused} is not allowed`);
   return {
     header,
-    payload: parseObject(raw[1]!, "claims set"),
+    payload: parseJsonObject(raw[1]!, "claims set"),
     signingInput: utf8.encode(`${parts[0]}.${parts[1]}`),
     signature: raw[2]!,
   };

@@ -58,11 +58,8 @@ They combine:
 | Package | Python | TypeScript | Rust | Go |
 |---|---|---|---|---|
 | WAG | `oauth_wag` | `oauth-wag` | `oauth_wag` | `.../go/wag`, `.../go/config` |
-| ID-JAG | `oauth_wag.idjag` | `oauth-wag/idjag` (coming) | `oauth_wag::idjag` (coming) | `.../go/idjag` |
-| CIMD | `oauth_wag.cimd` | `oauth-wag/cimd` (coming) | `oauth_wag::cimd` (coming) | `.../go/cimd` |
-
-ID-JAG and CIMD are on `main` for Python and Go and not yet in a release; the
-TypeScript and Rust modules follow.
+| ID-JAG | `oauth_wag.idjag` | `oauth-wag/idjag` | `oauth_wag::idjag` | `.../go/idjag` |
+| CIMD | `oauth_wag.cimd` | `oauth-wag/cimd` | `oauth_wag::cimd` | `.../go/cimd` |
 
 All of them share one core (JWT parsing, issuer keys, clock rules, replay
 protection) and one set of language-neutral test vectors. The behaviour is

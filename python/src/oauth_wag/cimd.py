@@ -951,10 +951,11 @@ class ClientAuthenticator:
         param_client = _one(form, "client_id")
         if param_client is not None and param_client != cid:
             raise _refuse(invalid, "the client_id parameter does not match the assertion")
-        aud = c.get("aud")  # 7
-        accepted = {self.settings.issuer} | ({self.settings.token_endpoint} if self.settings.token_endpoint else set())
-        if not isinstance(aud, str) or aud not in accepted:  # arrays refused (rfc7523bis)
-            raise _refuse(invalid, "aud must be a single string naming this authorization server")
+        aud = c.get("aud")  # 7: the issuer as the sole value (draft-ietf-oauth-rfc7523bis §4)
+        if isinstance(aud, list) and len(aud) == 1:
+            aud = aud[0]
+        if not isinstance(aud, str) or aud != self.settings.issuer:
+            raise _refuse(invalid, "aud must be this authorization server's issuer as its sole value")
         exp, iat, nbf = c.get("exp"), c.get("iat"), c.get("nbf")  # 8
         if not _is_num(exp) or ("iat" in c and not _is_num(iat)) or ("nbf" in c and not _is_num(nbf)):
             raise _refuse(invalid, "exp is required; exp, iat and nbf must be numbers")

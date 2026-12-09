@@ -2218,7 +2218,7 @@
     },
     {
       "id": "ca-aud-token-endpoint",
-      "description": "aud the token endpoint (RFC 7523 §3).",
+      "description": "aud the token endpoint is refused (draft-ietf-oauth-rfc7523bis §4).",
       "settings": {
         "issuer": "https://as.example.com",
         "token_endpoint": "https://as.example.com/token",
@@ -2273,16 +2273,16 @@
             "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbS90b2tlbiIsImp0aSI6ImNhLTEiLCJpYXQiOjE3ODUyNzE2OTUsImV4cCI6MTc4NTI3MTc1NX0.fbVVqx-8zgsIJAD-tr8ckaExl_0YlOmQmiDB7q2YlIHhrBvGX7Kk6kzevEZP0DDAOKeAIwygBGBREONuNhn2DA"
           },
           "expect": {
-            "ok": true,
-            "client_id": "https://app.example.com/oauth/client.json",
-            "authenticated": true
+            "ok": false,
+            "reason": "client_assertion_invalid",
+            "error": "invalid_client"
           }
         }
       ]
     },
     {
       "id": "ca-aud-array",
-      "description": "aud must be a single string (draft-ietf-oauth-rfc7523bis): an array is refused.",
+      "description": "aud as a one-element array holding the issuer (draft-ietf-oauth-rfc7523bis).",
       "settings": {
         "issuer": "https://as.example.com",
         "token_endpoint": "https://as.example.com/token",
@@ -2335,6 +2335,134 @@
             "client_id": "https://app.example.com/oauth/client.json",
             "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjpbImh0dHBzOi8vYXMuZXhhbXBsZS5jb20iXSwianRpIjoiY2EtMSIsImlhdCI6MTc4NTI3MTY5NSwiZXhwIjoxNzg1MjcxNzU1fQ.SiMaD8C50k2tEyZ4RbfLbSTzGWogjQeGyGy6cuF-sVfS4Gnwbjq6rxHqsHleUR1dvc9RhRVR9VIOWs-mQd8Gog"
+          },
+          "expect": {
+            "ok": true,
+            "client_id": "https://app.example.com/oauth/client.json",
+            "authenticated": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ca-aud-array-two",
+      "description": "aud with the issuer and another value.",
+      "settings": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "trusted_identifiers": [],
+        "allow_query": false,
+        "auth_methods": [
+          "private_key_jwt",
+          "none"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "max_document_bytes": 5120,
+        "min_cache_ttl": 300,
+        "max_cache_ttl": 86400,
+        "min_fetch_interval": 10,
+        "max_entries": 10000,
+        "max_jwks_bytes": 16384,
+        "clock_skew": 30,
+        "max_assertion_lifetime": 300,
+        "allow_loopback": false
+      },
+      "metadata": {
+        "client_id": "https://app.example.com/oauth/client.json",
+        "auth_method": "private_key_jwt",
+        "jwks": {
+          "keys": [
+            {
+              "kty": "EC",
+              "crv": "P-256",
+              "kid": "wip-es256-2",
+              "alg": "ES256",
+              "use": "sig",
+              "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+              "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+            }
+          ]
+        }
+      },
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "form": {
+            "client_id": "https://app.example.com/oauth/client.json",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjpbImh0dHBzOi8vYXMuZXhhbXBsZS5jb20iLCJodHRwczovL290aGVyLmV4YW1wbGUiXSwianRpIjoiY2EtMSIsImlhdCI6MTc4NTI3MTY5NSwiZXhwIjoxNzg1MjcxNzU1fQ.l2YGTf5-EzS5EQ5BirAcbzUekLJDLZg8FHuBU9UJUoD3ei0_j5eiXNYKAQCNzeiDkVhjCLGkl1sOwWxJLBHIOw"
+          },
+          "expect": {
+            "ok": false,
+            "reason": "client_assertion_invalid",
+            "error": "invalid_client"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ca-aud-array-token-endpoint",
+      "description": "A one-element array holding the token endpoint.",
+      "settings": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "trusted_identifiers": [],
+        "allow_query": false,
+        "auth_methods": [
+          "private_key_jwt",
+          "none"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "max_document_bytes": 5120,
+        "min_cache_ttl": 300,
+        "max_cache_ttl": 86400,
+        "min_fetch_interval": 10,
+        "max_entries": 10000,
+        "max_jwks_bytes": 16384,
+        "clock_skew": 30,
+        "max_assertion_lifetime": 300,
+        "allow_loopback": false
+      },
+      "metadata": {
+        "client_id": "https://app.example.com/oauth/client.json",
+        "auth_method": "private_key_jwt",
+        "jwks": {
+          "keys": [
+            {
+              "kty": "EC",
+              "crv": "P-256",
+              "kid": "wip-es256-2",
+              "alg": "ES256",
+              "use": "sig",
+              "x": "wAuqq5nC6aAlz0FABm0dnIaywb6dkvSrZ0x5jUCQFpY",
+              "y": "qmVjrag2AJYfq1JMKgFf_mfzaIUS2a1TS7TluOlCt-0"
+            }
+          ]
+        }
+      },
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "form": {
+            "client_id": "https://app.example.com/oauth/client.json",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjpbImh0dHBzOi8vYXMuZXhhbXBsZS5jb20vdG9rZW4iXSwianRpIjoiY2EtMSIsImlhdCI6MTc4NTI3MTY5NSwiZXhwIjoxNzg1MjcxNzU1fQ.ecIaFuazaKrk_4WutVDB-CmrTf9TRyxL4VNoDLtrt4eSUL1FkcZSeBDpCASIL3f0WT62E2XehpvJMYPkxwZ4oQ"
           },
           "expect": {
             "ok": false,

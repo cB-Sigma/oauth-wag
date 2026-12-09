@@ -27,3 +27,18 @@ useful report.
 Every library is reviewed against the [behaviour contract](design.md) and runs
 the shared [test vectors](vectors.md), including two-fault cases that pin the
 order of the checks.
+
+## Code-scanning notes
+
+**CodeQL alert 3, "Failure to use HTTPS URLs" (`rust/non-https-url`) at
+`rust/src/cimd.rs` in `SafeFetcher::get_document`: false positive.** The
+`"http://"` literals CodeQL treats as sources are `strip_prefix` /
+`starts_with` comparisons inside the URL validators (`split_url`,
+`check_issuer_url` and the `jwks_uri` host check in `rust/src/cimd.rs`). They
+return a boolean or a host part to be checked; none of them builds the URL that
+is fetched. `get_document` only ever receives the original, validated
+`client_id` or `jwks_uri`, and `SafeFetcher::precheck` refuses every scheme
+except `https`, with one exception: `http` to a loopback host when
+`allow_loopback` is set, a development-only setting that is off by default
+(design-cimd.md §2, §10.7). Plain-http fetches of public hosts are impossible.
+Maintainers can dismiss the alert as a false positive.

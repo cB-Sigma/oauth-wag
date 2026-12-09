@@ -68,7 +68,7 @@ export interface VerifierConfig {
   key_refetch_interval?: number;
 }
 
-const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+export const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 export class Verifier {
   readonly issuer: string;
@@ -152,8 +152,12 @@ export class Verifier {
     });
   }
 
-  /** Verify a grant from a token request. Rejects with WagError on refusal. */
+  /**
+   * Verify a grant from a token request. Rejects with WagError on refusal.
+   * @throws TypeError if `req.scope` or `req.resource` is not a string, null or undefined.
+   */
   async verify(assertion: string, req: VerifyRequest = {}): Promise<VerifiedGrant> {
+    checkRequestParams(req);
     const now = req.now ?? this.clock();
     let grant: VerifiedGrant;
     let key: string;
@@ -335,46 +339,59 @@ interface Pending {
   kid: string | undefined;
 }
 
-function normTyp(v: unknown): string {
+export function normTyp(v: unknown): string {
   if (typeof v !== "string") return "\u0000invalid";
   let t = v.toLowerCase();
   if (t.startsWith("application/")) t = t.slice("application/".length);
   return t;
 }
 
-function isNum(v: unknown): v is number {
+export function isNum(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-function req(c: Record<string, unknown>, name: string): unknown {
+export function req(c: Record<string, unknown>, name: string): unknown {
   if (!has(c, name)) throw new JoseError("claim_missing", `${name} is required`);
   return c[name];
 }
 
-function reqStr(c: Record<string, unknown>, name: string): string {
+export function reqStr(c: Record<string, unknown>, name: string): string {
   const v = req(c, name);
   if (typeof v !== "string" || v.length === 0) throw new JoseError("claim_invalid", `${name} must be a non-empty string`);
   return v;
 }
 
-function reqNum(c: Record<string, unknown>, name: string): number {
+export function reqNum(c: Record<string, unknown>, name: string): number {
   const v = req(c, name);
   if (!isNum(v)) throw new JoseError("claim_invalid", `${name} must be a number`);
   return v;
 }
 
 /** A string claim equal to an allowed value, or an array containing one. Nothing else matches. */
-function claimMatches(value: unknown, allowed: readonly string[], present: boolean): boolean {
+export function claimMatches(value: unknown, allowed: readonly string[], present: boolean): boolean {
   if (!present) return false;
   if (typeof value === "string") return allowed.includes(value);
   if (Array.isArray(value)) return value.some((v) => typeof v === "string" && allowed.includes(v));
   return false;
 }
 
-function split(scope: string | null | undefined): string[] {
-  const out: string[] = [];
-  for (const s of (scope ?? "").split(" ")) if (s && !out.includes(s)) out.push(s);
-  return out;
+/**
+ * The request's `scope` and `resource` must be strings, null or absent. Anything else is a bug in
+ * the caller (form parameters are strings), so it throws rather than refusing the client.
+ * @throws TypeError naming the bad field.
+ */
+export function checkRequestParams(req: { scope?: unknown; resource?: unknown } | null | undefined): void {
+  for (const name of ["scope", "resource"] as const) {
+    const v = req?.[name];
+    if (v !== undefined && v !== null && typeof v !== "string") {
+      throw new TypeError(`request.${name} must be a string, null or undefined (got ${Array.isArray(v) ? "array" : typeof v})`);
+    }
+  }
+}
+
+/** Split on U+0020, drop empty tokens, dedupe keeping the first (linear time). */
+export function splitScope(scope: string | null | undefined): string[] {
+  return [...new Set((scope ?? "").split(" ").filter((s) => s.length > 0))];
 }
 
 function grantScope(
@@ -383,9 +400,10 @@ function grantScope(
   allowed: readonly string[] | undefined,
   dflt: string | undefined,
 ): string {
-  const req = split(requestScope);
-  const asserted = split(grantScopeClaim);
-  if (req.length > 0 && asserted.length > 0 && req.some((s) => !asserted.includes(s))) {
+  const req = splitScope(requestScope);
+  const asserted = splitScope(grantScopeClaim);
+  const assertedSet = new Set(asserted);
+  if (req.length > 0 && asserted.length > 0 && req.some((s) => !assertedSet.has(s))) {
     throw new JoseError("scope_not_allowed", "requested scope exceeds the grant's scope");
   }
   const ok = new Set(allowed ?? []);
@@ -399,5 +417,5 @@ function grantScope(
     if (granted.length === 0) throw new JoseError("scope_not_allowed", "none of the grant's scopes is allowed for this agent");
     return granted.join(" ");
   }
-  return split(dflt).join(" ");
+  return splitScope(dflt).join(" ");
 }
