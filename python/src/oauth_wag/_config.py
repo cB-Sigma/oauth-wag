@@ -14,16 +14,45 @@ if TYPE_CHECKING:
     from ._verify import VerifiedGrant
 
 CLAUDE_TAG_ISSUER = "https://identity.anthropic.com/agents"
+CLAUDE_TAG_JWKS_URI = "https://identity.anthropic.com/agents/jwks.json"
 CLAUDE_TAG_SUBJECT_PREFIX = "wimse://identity.anthropic.com/org/{org}/agent/"
+#: Claims that must never drive an authorization decision (draft section 10).
+UNAUTHORIZING_CLAIMS = frozenset({"nickname"})
 
 
-def check_issuer_url(value: str, what: str = "issuer") -> None:
-    """https URL with a host and no query or fragment (RFC 8414 section 2)."""
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+
+
+def check_issuer_url(value: Any, what: str = "issuer", *, allow_loopback_http: bool = False) -> None:
+    """https URL with a host and no query, fragment or userinfo (RFC 8414 section 2).
+
+    ``allow_loopback_http`` also admits ``http://localhost`` (and 127.0.0.1, [::1]) for
+    local development of an authorization server; never for a Workload Identity Provider.
+    """
     if not isinstance(value, str):
         raise ValueError(f"{what} must be a string")
     parts = urlsplit(value)
-    if parts.scheme != "https" or not parts.netloc or parts.query or parts.fragment or "?" in value or "#" in value:
+    scheme_ok = parts.scheme == "https" or (
+        allow_loopback_http and parts.scheme == "http" and parts.netloc.rsplit(":", 1)[0] in LOOPBACK_HOSTS
+    )
+    if (
+        not scheme_ok
+        or not parts.hostname
+        or "@" in parts.netloc
+        or parts.query
+        or parts.fragment
+        or "?" in value
+        or "#" in value
+    ):
         raise ValueError(f"{what} must be an https URL without query or fragment: {value!r}")
+
+
+def _str_list(value: Any, what: str) -> tuple[str, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set, frozenset)):
+        raise ConfigError("policy_invalid", f"{what} must be a list of strings")
+    if not all(isinstance(v, str) for v in value):
+        raise ConfigError("policy_invalid", f"{what} must contain only strings")
+    return tuple(value)
 
 
 @dataclass(frozen=True)
@@ -60,19 +89,56 @@ class Policy:
     resources: Sequence[str] | None = None
     check: Callable[[VerifiedGrant], bool] | None = None
 
+    def validated(self) -> Policy:
+        """A copy with lists normalised to tuples. Raises ConfigError("policy_invalid")."""
+        out: dict[str, Any] = {}
+        for name in ("subjects", "scopes", "resources"):
+            v = getattr(self, name)
+            out[name] = None if v is None else _str_list(v, f"policy {name}")
+        if out["subjects"] is not None and not out["subjects"]:
+            raise ConfigError("policy_invalid", "policy subjects must not be empty (omit it instead)")
+        for name in ("subject_prefix", "default_scope"):
+            v = getattr(self, name)
+            if v is not None and not isinstance(v, str):
+                raise ConfigError("policy_invalid", f"policy {name} must be a string")
+            out[name] = v
+        claims: dict[str, tuple[str, ...]] | None = None
+        if self.claims is not None:
+            if not isinstance(self.claims, Mapping):
+                raise ConfigError("policy_invalid", "policy claims must map claim names to lists of strings")
+            claims = {}
+            for k, v in self.claims.items():
+                if not isinstance(k, str):
+                    raise ConfigError("policy_invalid", "policy claim names must be strings")
+                if k in UNAUTHORIZING_CLAIMS:
+                    raise ConfigError("policy_invalid", f"policy cannot authorize on {k!r}")
+                claims[k] = _str_list(v, f"policy claims[{k!r}]")
+        out["claims"] = claims
+        if self.default_scope:
+            allowed = set(out["scopes"] or ())
+            if any(sc not in allowed for sc in self.default_scope.split(" ") if sc):
+                raise ConfigError("policy_invalid", "policy default_scope must be within scopes")
+        if self.check is not None and not callable(self.check):
+            raise ConfigError("policy_invalid", "policy check must be callable")
+        return Policy(check=self.check, **out)
+
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Policy:
         known = {"subjects", "subject_prefix", "claims", "scopes", "default_scope", "resources"}
+        if not isinstance(d, Mapping):
+            raise ConfigError("policy_invalid", "policy must be an object")
         unknown = set(d) - known
         if unknown:
-            raise ValueError(f"unknown policy fields {sorted(unknown)}")
+            raise ConfigError("policy_invalid", f"unknown policy fields {sorted(unknown)}")
         return cls(**{k: d[k] for k in known if k in d})
 
-    def constrains_agents(self) -> bool:
+    def constrains_agents(self, tenant_claim: str | None = None) -> bool:
+        """True if the policy narrows the agents beyond the issuer (and tenant pin)."""
+        ignore = {"iss", "aud", tenant_claim}
         return (
             bool(self.subjects)
             or bool(self.subject_prefix)
-            or bool(self.claims and any(v for v in self.claims.values()))
+            or bool(self.claims and any(v for k, v in self.claims.items() if k not in ignore))
         )
 
 
@@ -95,9 +161,10 @@ class Registration:
     algorithms: Sequence[str] = ("ES256",)
     max_lifetime: int | None = None
     profile: Literal["claude_tag"] | None = None
-    # derived by the profile
-    subject_prefix_rule: str | None = field(default=None, repr=False)
-    extra_typs: tuple[str | None, ...] = field(default=(), repr=False)
+    # derived from the profile only
+    subject_prefix_rule: str | None = field(default=None, init=False, repr=False)
+    extra_typs: tuple[str | None, ...] = field(default=(), init=False, repr=False)
+    _validated: bool = field(default=False, init=False, repr=False, compare=False)
 
     @classmethod
     def claude_tag(cls, org: str, policy: Policy, *, id: str = "claude-tag") -> Registration:
@@ -107,84 +174,142 @@ class Registration:
         pinned via the ``tenant`` claim, ``sub`` restricted to that org, grants of up
         to 10 minutes, and ``typ`` ``JWT`` or absent also accepted. See docs/design.md.
         """
-        return cls(
-            id=id, issuer=CLAUDE_TAG_ISSUER, policy=policy, profile="claude_tag", tenant=TenantPin("tenant", org)
-        ).normalized()
+        return cls(id=id, issuer="", policy=policy, profile="claude_tag", tenant=TenantPin("tenant", org)).normalized()
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Registration:
         """Build from the JSON form used by the test vectors and config files."""
+        if not isinstance(d, Mapping):
+            raise ConfigError("policy_invalid", "registration must be an object")
         d = dict(d)
+        allowed = {
+            "id",
+            "issuer",
+            "policy",
+            "jwks",
+            "jwks_uri",
+            "discovery",
+            "tenant",
+            "aud_tenants",
+            "algorithms",
+            "max_lifetime",
+            "profile",
+        }
+        unknown = set(d) - allowed
+        if unknown:
+            raise ConfigError("policy_invalid", f"unknown registration fields {sorted(unknown)}")
         policy = d.pop("policy", None)
         tenant = d.pop("tenant", None)
         reg_id = d.pop("id")
         issuer = d.pop("issuer", CLAUDE_TAG_ISSUER if d.get("profile") == "claude_tag" else "")
-        extra: dict[str, Any] = {k: (tuple(v) if k == "algorithms" else v) for k, v in d.items()}
+        extra: dict[str, Any] = {
+            k: (tuple(v) if k in ("algorithms", "aud_tenants") and isinstance(v, list) else v) for k, v in d.items()
+        }
+        if tenant is not None and not isinstance(tenant, Mapping):
+            raise ConfigError("policy_invalid", "tenant must be an object {claim, value}")
+        pin = None
+        if tenant is not None:
+            pin = TenantPin(tenant.get("claim"), tenant.get("value"))  # type: ignore[arg-type]  # checked in normalized()
         reg = cls(
             id=reg_id,
             issuer=issuer,
             policy=Policy.from_dict(policy) if policy is not None else None,
-            tenant=TenantPin(tenant["claim"], tenant["value"]) if tenant else None,
+            tenant=pin,
             **extra,
         )
         return reg.normalized()
 
     def normalized(self) -> Registration:
-        """Apply the profile; validate. Raises :class:`ConfigError`."""
+        """Apply the profile and validate, in the documented order. Raises :class:`ConfigError`."""
+        if self._validated:
+            return self
         reg = self
+        rid = reg.id
         if reg.profile == "claude_tag":
-            if reg.tenant is None or not reg.tenant.value:
-                raise ConfigError("tenant_required", f"registration {reg.id}: the Claude Tag profile needs the org")
+            if reg.tenant is None or not isinstance(reg.tenant.value, str) or not reg.tenant.value:
+                raise ConfigError("tenant_required", f"registration {rid}: the Claude Tag profile needs the org")
+            if (
+                reg.issuer not in ("", CLAUDE_TAG_ISSUER)
+                or reg.jwks is not None
+                or reg.jwks_uri is not None
+                or reg.discovery is not None
+                or tuple(reg.algorithms) != ("ES256",)
+                or reg.max_lifetime is not None
+                or reg.tenant.claim != "tenant"
+            ):
+                raise ConfigError(
+                    "policy_invalid",
+                    f"registration {rid}: the Claude Tag profile sets the issuer, "
+                    "keys, algorithms, lifetime and tenant claim itself",
+                )
             from dataclasses import replace
 
-            reg = replace(
-                reg,
-                issuer=CLAUDE_TAG_ISSUER,
-                jwks=None,
-                jwks_uri=None,
-                discovery="openid",
-                tenant=TenantPin("tenant", reg.tenant.value),
-                algorithms=("ES256",),
-                max_lifetime=600,
-                subject_prefix_rule=CLAUDE_TAG_SUBJECT_PREFIX.format(org=reg.tenant.value),
-                extra_typs=("jwt", None),
-            )
+            org = reg.tenant.value
+            reg = replace(reg, issuer=CLAUDE_TAG_ISSUER, jwks_uri=CLAUDE_TAG_JWKS_URI, max_lifetime=600)
+            object.__setattr__(reg, "subject_prefix_rule", CLAUDE_TAG_SUBJECT_PREFIX.format(org=org))
+            object.__setattr__(reg, "extra_typs", ("jwt", None))
         elif reg.profile is not None:
-            raise ConfigError("issuer_invalid", f"registration {reg.id}: unknown profile {reg.profile!r}")
+            raise ConfigError("policy_invalid", f"registration {rid}: unknown profile {reg.profile!r}")
+        # issuer_invalid
         try:
             check_issuer_url(reg.issuer)
         except ValueError as exc:
-            raise ConfigError("issuer_invalid", f"registration {reg.id}: {exc}") from None
+            raise ConfigError("issuer_invalid", f"registration {rid}: {exc}") from None
+        # keys_missing
         sources = [reg.jwks is not None, reg.jwks_uri is not None, reg.discovery is not None]
         if sum(sources) != 1:
-            raise ConfigError("keys_missing", f"registration {reg.id}: set exactly one of jwks, jwks_uri, discovery")
+            raise ConfigError("keys_missing", f"registration {rid}: set exactly one of jwks, jwks_uri, discovery")
         if reg.jwks is not None:
             try:
-                parse_jwks(reg.jwks)
+                usable = parse_jwks(reg.jwks)
             except ValueError as exc:
-                raise ConfigError("keys_missing", f"registration {reg.id}: {exc}") from None
+                raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
+            if not usable:
+                raise ConfigError("keys_missing", f"registration {rid}: the JWK Set has no usable key")
         if reg.jwks_uri is not None:
             try:
                 check_issuer_url(reg.jwks_uri, "jwks_uri")
             except ValueError as exc:
-                raise ConfigError("keys_missing", f"registration {reg.id}: {exc}") from None
+                raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
         if reg.discovery not in (None, "openid", "oauth"):
-            raise ConfigError("keys_missing", f"registration {reg.id}: discovery must be 'openid' or 'oauth'")
-        if not reg.algorithms:
-            raise ConfigError("alg_forbidden", f"registration {reg.id}: empty algorithm allow-list")
+            raise ConfigError("keys_missing", f"registration {rid}: discovery must be 'openid' or 'oauth'")
+        # alg_forbidden
+        if isinstance(reg.algorithms, (str, bytes)) or not reg.algorithms:
+            raise ConfigError("alg_forbidden", f"registration {rid}: algorithms must be a non-empty list")
         for alg in reg.algorithms:
             if alg not in SUPPORTED_ALGS:
-                raise ConfigError("alg_forbidden", f"registration {reg.id}: algorithm {alg!r} is not allowed")
+                raise ConfigError("alg_forbidden", f"registration {rid}: algorithm {alg!r} is not allowed")
+        # policy_missing
         if reg.policy is None:
-            raise ConfigError("policy_missing", f"registration {reg.id}: a policy is required")
-        if not reg.policy.constrains_agents() and reg.subject_prefix_rule is None:
+            raise ConfigError("policy_missing", f"registration {rid}: a policy is required")
+        # policy_invalid
+        if not isinstance(reg.policy, Policy):
+            raise ConfigError("policy_invalid", f"registration {rid}: policy must be a Policy")
+        if reg.tenant is not None and (
+            not isinstance(reg.tenant.claim, str)
+            or not reg.tenant.claim
+            or not isinstance(reg.tenant.value, str)
+            or not reg.tenant.value
+        ):
+            raise ConfigError("policy_invalid", f"registration {rid}: a tenant pin needs a claim and a non-empty value")
+        if reg.aud_tenants is not None:
+            object.__setattr__(reg, "aud_tenants", _str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
+        if reg.max_lifetime is not None and (
+            isinstance(reg.max_lifetime, bool) or not isinstance(reg.max_lifetime, int) or reg.max_lifetime <= 0
+        ):
+            raise ConfigError("policy_invalid", f"registration {rid}: max_lifetime must be a positive integer")
+        object.__setattr__(reg, "policy", reg.policy.validated())
+        object.__setattr__(reg, "algorithms", tuple(reg.algorithms))
+        # policy_issuer_only
+        assert reg.policy is not None
+        tenant_claim = reg.tenant.claim if reg.tenant else None
+        if not reg.policy.constrains_agents(tenant_claim) and reg.subject_prefix_rule is None:
             raise ConfigError(
                 "policy_issuer_only",
-                f"registration {reg.id}: the policy must restrict agents (subjects, subject_prefix or claims), "
+                f"registration {rid}: the policy must restrict agents (subjects, subject_prefix or claims), "
                 "not only the issuer",
             )
-        if reg.max_lifetime is not None and reg.max_lifetime <= 0:
-            raise ConfigError("issuer_invalid", f"registration {reg.id}: max_lifetime must be positive")
+        object.__setattr__(reg, "_validated", True)
         return reg
 
 

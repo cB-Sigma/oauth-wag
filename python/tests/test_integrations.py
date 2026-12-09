@@ -104,3 +104,56 @@ def test_fastmcp_provider(setup: Any) -> None:
         assert c.post("/mcp", json=init, headers=hdrs).status_code == 401
         ok = c.post("/mcp", json=init, headers={**hdrs, "authorization": "Bearer " + tok["access_token"]})
         assert ok.status_code == 200, ok.text
+
+
+def test_helpers_bind_tokens_to_the_mcp_resource(setup: Any) -> None:
+    wip_key, v, tokens = setup
+    c = TestClient(Starlette(routes=wag_auth_routes(v, tokens, RESOURCE)), base_url=AS)
+    grant = sign(wip_key, issuer=WIP, subject="agent/7", audience=AS)
+    r = c.post("/token", data={"grant_type": GRANT, "assertion": grant, "resource": "https://payroll.example/api"})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_target"
+    lax = Verifier(issuer=AS, registrations=list(v._regs), require_resource=False)
+    with pytest.raises(ValueError, match="require_resource"):
+        wag_auth_routes(lax, tokens, RESOURCE)
+
+
+def test_issuer_with_path_routes_match_metadata() -> None:
+    iss = "https://example.com/as"
+    wip_key = SigningKey.generate("ES256", kid="wip")
+    reg = Registration(id="r", issuer=WIP, jwks={"keys": [wip_key.public_jwk()]}, policy=Policy(subject_prefix="a"))
+    v = Verifier(issuer=iss, registrations=[reg], require_resource=True)
+    tokens = AccessTokenIssuer(iss, SigningKey.generate())
+    c = TestClient(
+        Starlette(routes=wag_auth_routes(v, tokens, "https://example.com/mcp")), base_url="https://example.com"
+    )
+    md = c.get("/.well-known/oauth-authorization-server/as").json()
+    assert md["token_endpoint"] == "https://example.com/as/token"
+    assert c.get("/as/jwks.json").status_code == 200
+    grant = sign(wip_key, issuer=WIP, subject="a1", audience=iss)
+    r = c.post("/as/token", data={"grant_type": GRANT, "assertion": grant, "resource": "https://example.com/mcp"})
+    assert r.status_code == 200, r.text
+
+
+def test_callback_failures_become_server_error() -> None:
+    from oauth_wag.starlette import jwks_route, token_route, well_known_path
+
+    wip_key = SigningKey.generate("ES256", kid="wip")
+
+    def boom(grant: Any) -> bool:
+        raise ValueError("db down")
+
+    reg = Registration(
+        id="r", issuer=WIP, jwks={"keys": [wip_key.public_jwk()]}, policy=Policy(subject_prefix="a", check=boom)
+    )
+    v = Verifier(issuer=AS, registrations=[reg])
+    c = TestClient(Starlette(routes=[token_route(v, lambda g: {"access_token": "x"})]), base_url=AS)
+    r = c.post("/token", data={"grant_type": GRANT, "assertion": sign(wip_key, issuer=WIP, subject="a1", audience=AS)})
+    assert r.status_code == 500 and r.json()["error"] == "server_error"
+    assert (
+        well_known_path("oauth-protected-resource", "https://a.example/mcp/")
+        == "/.well-known/oauth-protected-resource/mcp/"
+    )
+    assert well_known_path("oauth-protected-resource", "https://a.example/") == "/.well-known/oauth-protected-resource"
+    priv = {"keys": [{"kty": "EC", "d": "secret", "x": "1", "y": "2", "crv": "P-256"}]}
+    c2 = TestClient(Starlette(routes=[jwks_route(priv)]))
+    assert "d" not in c2.get("/jwks.json").json()["keys"][0]

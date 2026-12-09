@@ -22,6 +22,7 @@ from .starlette import (
     jwks_route,
     protected_resource_metadata_route,
     token_route,
+    url_path,
 )
 
 
@@ -53,24 +54,32 @@ def wag_auth_routes(
     resource: str,
     *,
     token_path: str = "/token",
+    jwks_path: str = "/jwks.json",
     scopes_supported: Sequence[str] | None = None,
     include_resource_metadata: bool = True,
 ) -> list[Route]:
-    """Routes to mount next to the MCP endpoint.
+    """Routes to mount at the origin root next to the MCP endpoint.
 
-    * ``POST {token_path}``: jwt-bearer token endpoint (``require_resource`` should be on,
-      as the MCP extension requires ``resource``);
+    * ``POST <issuer path>{token_path}``: jwt-bearer token endpoint that only issues
+      tokens for ``resource`` (the verifier must have ``require_resource=True``, as the
+      MCP extension requires the ``resource`` parameter);
     * RFC 8414 metadata advertising ``urn:ietf:params:oauth:grant-profile:wag``;
     * RFC 9728 protected resource metadata (skip it if the SDK already serves one);
-    * ``/jwks.json`` with the access-token signing key.
+    * ``<issuer path>{jwks_path}`` with the access-token signing key.
+
+    Raises:
+        ValueError: if the issuers differ or ``require_resource`` is off.
     """
     if verifier.issuer != tokens.issuer:
         raise ValueError("the verifier and the access-token issuer must use the same issuer")
+    if not verifier.require_resource:
+        raise ValueError("MCP requires the resource parameter: build the Verifier with require_resource=True")
     base = verifier.issuer.rstrip("/")
+    prefix = url_path(verifier.issuer)
     routes = [
-        token_route(verifier, tokens.issue, path=token_path),
-        authorization_server_metadata_route(verifier.issuer, base + token_path, base={"jwks_uri": base + "/jwks.json"}),
-        jwks_route(tokens.jwks()),
+        token_route(verifier, tokens.issue, path=prefix + token_path, resources=[resource]),
+        authorization_server_metadata_route(verifier.issuer, base + token_path, base={"jwks_uri": base + jwks_path}),
+        jwks_route(tokens.jwks(), path=prefix + jwks_path),
     ]
     if include_resource_metadata:
         routes.append(protected_resource_metadata_route(resource, [verifier.issuer], scopes_supported=scopes_supported))

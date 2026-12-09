@@ -105,6 +105,13 @@ def test_verify_vector(case: dict[str, Any], mode: str) -> None:
         assert http.calls[url] == n, f"{url}: {http.calls[url]} fetches, expected {n}"
 
 
+@pytest.mark.parametrize("v", VERIFY["replay_keys"], ids=lambda v: v["jti"])
+def test_replay_key_vector(v: dict[str, Any]) -> None:
+    from oauth_wag.replay import replay_key
+
+    assert replay_key(v["issuer"], v["tenant_claim"], v["tenant_value"], v["jti"]) == v["key"]
+
+
 def test_reason_table_matches() -> None:
     from oauth_wag import REASONS
 

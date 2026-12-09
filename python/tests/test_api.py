@@ -95,7 +95,7 @@ def test_policy_callback(key: SigningKey) -> None:
 def test_claude_tag_constructor() -> None:
     reg = Registration.claude_tag("org_1", Policy(default_scope="x", scopes=["x"]))
     assert reg.issuer == "https://identity.anthropic.com/agents"
-    assert reg.discovery == "openid" and reg.max_lifetime == 600
+    assert reg.jwks_uri == "https://identity.anthropic.com/agents/jwks.json" and reg.max_lifetime == 600
     assert reg.subject_prefix_rule == "wimse://identity.anthropic.com/org/org_1/agent/"
 
 
@@ -189,8 +189,9 @@ def test_memory_store_expiry_and_bound() -> None:
 
 
 def test_replay_key_separates_components() -> None:
-    assert replay_key("i", "t", "j") != replay_key("i", None, "j")
-    assert replay_key("i", "t", "j") != replay_key("i", "tj", "")
+    assert replay_key("i", "c", "t", "j") != replay_key("i", None, None, "j")
+    assert replay_key("i", "c", "t", "j") != replay_key("i", "c", "tj", "")
+    assert replay_key("i", "c", "", "j") != replay_key("i", "c", None, "j")
 
 
 def test_token_request_parsing() -> None:
@@ -251,3 +252,41 @@ def test_redis_stores(key: SigningKey) -> None:
 
     asyncio.run(run())
     assert time.time()
+
+
+def test_policy_types_are_strict(key: SigningKey) -> None:
+    jwks = {"keys": [key.public_jwk()]}
+    for bad in (
+        Policy(subjects="agent/alice"),
+        Policy(subject_prefix="a", scopes="read"),  # type: ignore[arg-type]
+        Policy(claims={"role": "admin"}),
+        Policy(subject_prefix="a", resources="https://x"),  # type: ignore[dict-item]
+        Policy(subject_prefix="a", claims={"nickname": ["Ops"]}),
+        Policy(subjects=[]),
+    ):
+        with pytest.raises(ConfigError) as info:
+            Verifier(issuer=AS, registrations=[Registration(id="r", issuer=WIP, jwks=jwks, policy=bad)])
+        assert info.value.code == "policy_invalid"
+    with pytest.raises(ConfigError):
+        Registration.from_dict(
+            {"id": "r", "issuer": WIP, "jwks": jwks, "policy": {"subject_prefix": "a"}, "subject_prefix_rule": ""}
+        )
+
+
+def test_async_lock_works_across_event_loops(key: SigningKey) -> None:
+    def fetch(url: str) -> HttpResponse:
+        return HttpResponse(200, json.dumps({"keys": [key.public_jwk()]}).encode())
+
+    async def afetch(url: str) -> HttpResponse:
+        await asyncio.sleep(0)
+        return fetch(url)
+
+    reg = Registration(id="r", issuer=WIP, jwks_uri=WIP + "/jwks", policy=Policy(subject_prefix="a"))
+    v = Verifier(issuer=AS, registrations=[reg], async_fetcher=afetch, key_cache_ttl=1)
+    for _ in range(3):
+
+        async def burst() -> None:
+            toks = [sign(key, issuer=WIP, subject="a1", audience=AS) for _ in range(5)]
+            await asyncio.gather(*(v.averify(t) for t in toks))
+
+        asyncio.run(burst())

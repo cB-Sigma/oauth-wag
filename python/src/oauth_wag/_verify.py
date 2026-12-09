@@ -92,15 +92,23 @@ class Verifier:
 
     def __post_init__(self) -> None:
         try:
-            check_issuer_url(self.issuer)
+            check_issuer_url(self.issuer, allow_loopback_http=True)
             if self.token_endpoint is not None:
-                check_issuer_url(self.token_endpoint, "token_endpoint")
+                check_issuer_url(self.token_endpoint, "token_endpoint", allow_loopback_http=True)
         except ValueError as exc:
             raise ConfigError("issuer_invalid", str(exc)) from None
-        if not 0 <= self.clock_skew <= MAX_CLOCK_SKEW:
-            raise ConfigError("issuer_invalid", f"clock_skew must be between 0 and {MAX_CLOCK_SKEW}")
-        if self.max_lifetime <= 0:
-            raise ConfigError("issuer_invalid", "max_lifetime must be positive")
+        if (
+            isinstance(self.clock_skew, bool)
+            or not isinstance(self.clock_skew, int)
+            or not 0 <= self.clock_skew <= MAX_CLOCK_SKEW
+        ):
+            raise ConfigError("verifier_invalid", f"clock_skew must be between 0 and {MAX_CLOCK_SKEW}")
+        if isinstance(self.max_lifetime, bool) or not isinstance(self.max_lifetime, int) or self.max_lifetime <= 0:
+            raise ConfigError("verifier_invalid", "max_lifetime must be positive")
+        for name in ("key_cache_ttl", "key_refetch_interval"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
         regs = tuple(r.normalized() for r in self.registrations)
         check_unambiguous(regs)
         self._regs = regs
@@ -182,15 +190,12 @@ class Verifier:
         parsed = parse_compact(assertion)  # 1 malformed
         h, c = parsed.header, parsed.payload
 
-        typ = _norm_typ(h.get("typ")) if "typ" in h else None  # 2 typ
+        typ = _norm_typ(h["typ"]) if "typ" in h else None  # 2 typ
         typ_ok_default = typ == WAG_TYP
         alg = h.get("alg")
-        if not typ_ok_default:
-            # Only a matched Claude Tag registration may relax typ; decided after matching.
-            if not any(r.extra_typs for r in self._regs) or ("typ" in h and not isinstance(h.get("typ"), str)):
-                raise JoseError("typ_invalid", f"typ must be {WAG_TYP!r}")
-            if typ not in ("jwt", None):
-                raise JoseError("typ_invalid", f"typ must be {WAG_TYP!r}")
+        # "jwt" or absent is decided after matching (only the Claude Tag profile allows it).
+        if not typ_ok_default and typ not in ("jwt", None):
+            raise JoseError("typ_invalid", f"typ must be {WAG_TYP!r}")
 
         if not isinstance(alg, str) or alg not in SUPPORTED_ALGS:  # 3 alg
             raise JoseError("alg_not_allowed", "alg is missing, none, HMAC or unsupported")
@@ -204,14 +209,14 @@ class Verifier:
             raise JoseError("claim_invalid", "iss must be a non-empty string")
 
         reg = self._match(iss, c)  # 6 registration
-        if not typ_ok_default and typ not in reg.extra_typs:
+        if not typ_ok_default and typ not in reg.extra_typs:  # 6b
             raise JoseError("typ_invalid", f"typ must be {WAG_TYP!r}")
         if alg not in reg.algorithms:  # 7
             raise JoseError("alg_not_allowed", f"alg {alg} is not allowed for this issuer")
 
         kid = h.get("kid")
-        if kid is not None and not isinstance(kid, str):
-            raise JoseError("key_not_found", "kid must be a string")
+        if "kid" in h and (not isinstance(kid, str) or not kid):
+            raise JoseError("key_not_found", "kid must be a non-empty string")
         return _Pending(parsed, reg, alg, kid, self._sources[reg.id])
 
     def _match(self, iss: str, claims: Mapping[str, Any]) -> Registration:
@@ -254,6 +259,8 @@ class Verifier:
         exp = _req_num(c, "exp")
         iat = _req_num(c, "iat")
         jti = _req_str(c, "jti")
+        if exp <= iat:
+            raise JoseError("claim_invalid", "exp must be later than iat")
         nbf = None
         if "nbf" in c:
             nbf = c["nbf"]
@@ -321,7 +328,8 @@ class Verifier:
         if pol.check is not None and not pol.check(grant):
             raise JoseError("agent_not_allowed", "this agent is not allowed")
         ttl = max(1, math.ceil(exp + s - now))
-        return grant, replay_key(reg.issuer, tenant, jti), ttl
+        claim = reg.tenant.claim if reg.tenant else None
+        return grant, replay_key(reg.issuer, claim, tenant, jti), ttl
 
 
 # ---------------------------------------------------------------------- helpers
@@ -341,7 +349,12 @@ def _norm_typ(value: Any) -> str | None:
 
 
 def _is_num(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except OverflowError:
+        return False
 
 
 def _req(c: Mapping[str, Any], name: str) -> Any:
@@ -364,17 +377,16 @@ def _req_num(c: Mapping[str, Any], name: str) -> float:
     return float(v)
 
 
-def _claim_matches(value: Any, allowed: Iterable[Any], present: bool) -> bool:
-    if not present or value is None:
+def _claim_matches(value: Any, allowed: Iterable[str], present: bool) -> bool:
+    """A string claim equal to an allowed value, or an array containing one. Nothing else matches."""
+    if not present:
         return False
-    allowed_list = list(allowed)
-
-    def eq(a: Any, b: Any) -> bool:
-        return type(a) is type(b) and a == b
-
+    allowed_set = set(allowed)
+    if isinstance(value, str):
+        return value in allowed_set
     if isinstance(value, list):
-        return any(eq(v, a) for v in value for a in allowed_list)
-    return any(eq(value, a) for a in allowed_list)
+        return any(isinstance(v, str) and v in allowed_set for v in value)
+    return False
 
 
 def _split(scope: str | None) -> list[str]:
@@ -394,10 +406,15 @@ def _grant_scope(request_scope: str | None, grant_scope: str | None, allowed: An
         extra = [s for s in req if s not in asserted]
         if extra:
             raise JoseError("scope_not_allowed", "requested scope exceeds the grant's scope")
-    requested = req or asserted
-    if not requested:
-        return " ".join(_split(default))
     allowed_set = set(allowed or ())
-    if any(s not in allowed_set for s in requested):
-        raise JoseError("scope_not_allowed", "a requested scope is not allowed for this agent")
-    return " ".join(requested)
+    if req:
+        if any(s not in allowed_set for s in req):
+            raise JoseError("scope_not_allowed", "a requested scope is not allowed for this agent")
+        return " ".join(req)
+    if asserted:
+        # The grant's own scope claim: the AS may grant the allowed subset (draft 5.1).
+        granted = [s for s in asserted if s in allowed_set]
+        if not granted:
+            raise JoseError("scope_not_allowed", "none of the grant's scopes is allowed for this agent")
+        return " ".join(granted)
+    return " ".join(_split(default))

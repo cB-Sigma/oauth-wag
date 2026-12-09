@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +27,13 @@ MAX_ASSERTION_BYTES = 16384
 SUPPORTED_ALGS = ("ES256", "ES384", "EdDSA", "RS256", "PS256")
 
 _B64U = re.compile(r"^[A-Za-z0-9_-]*$")
-_PRIVATE_MEMBERS = ("d", "p", "q", "dp", "dq", "qi", "oth", "k")
+PRIVATE_MEMBERS = ("d", "p", "q", "dp", "dq", "qi", "oth", "k")
+
+
+def clip(value: Any, limit: int = 64) -> str:
+    """A bounded, ASCII-only rendering of an untrusted value for error descriptions."""
+    text = json.dumps(value, ensure_ascii=True) if not isinstance(value, str) else json.dumps(value[:limit])
+    return text[: limit + 2]
 
 
 class JoseError(Exception):
@@ -55,35 +62,80 @@ def b64u_decode(text: str) -> bytes:
     return raw
 
 
-class _DuplicateMembers(dict):  # type: ignore[type-arg]
-    """Marks a JSON object that contained a member name twice."""
+MAX_JSON_DEPTH = 32
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    dup = False
     for k, v in pairs:
         if k in out:
-            dup = True
+            raise ValueError("duplicate member name")
         out[k] = v
-    return _DuplicateMembers(out) if dup else out
+    return out
 
 
 def _no_constants(name: str) -> Any:
     raise ValueError(f"JSON constant {name} not allowed")
 
 
+def _depth_ok(text: str) -> bool:
+    depth = 0
+    in_str = esc = False
+    for ch in text:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return False
+        elif ch in "]}":
+            depth -= 1
+    return True
+
+
+def _well_formed(value: Any) -> bool:
+    """No lone UTF-16 surrogates in any string or member name; every number finite as a double."""
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, str):
+            if any(0xD800 <= ord(c) <= 0xDFFF for c in v):
+                return False
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            try:
+                if not math.isfinite(float(v)):
+                    return False
+            except OverflowError:
+                return False
+        elif isinstance(v, dict):
+            stack.extend(v.keys())
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+    return True
+
+
 def parse_json_object(raw: bytes, what: str) -> dict[str, Any]:
+    """Strict I-JSON-style parse: no duplicate names, no lone surrogates, depth <= 32."""
     try:
         text = raw.decode("utf-8")
+        if not _depth_ok(text):
+            raise ValueError("nesting too deep")
         obj = json.loads(text, object_pairs_hook=_pairs, parse_constant=_no_constants)
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise JoseError("malformed", f"{what} is not valid JSON") from exc
     if not isinstance(obj, dict):
         raise JoseError("malformed", f"{what} is not a JSON object")
-    if isinstance(obj, _DuplicateMembers):
-        raise JoseError("malformed", f"{what} has duplicate member names")
-    return dict(obj)
+    if not _well_formed(obj):
+        raise JoseError("malformed", f"{what} has an unpaired surrogate or a number out of range")
+    return obj
 
 
 @dataclass(frozen=True)
@@ -189,7 +241,7 @@ def public_key_from_jwk(jwk: Any) -> PublicKey:
         algs = ("RS256", "PS256")
     else:
         raise ValueError(f"unsupported kty {kty!r}")
-    public = {k: v for k, v in jwk.items() if k not in _PRIVATE_MEMBERS}
+    public = {k: v for k, v in jwk.items() if k not in PRIVATE_MEMBERS}
     return PublicKey(kid=kid, alg=alg, algs=algs, key=key, jwk=public)
 
 
@@ -374,7 +426,7 @@ class SigningKey:
 
 
 def encode_compact(header: dict[str, Any], payload: dict[str, Any], key: SigningKey) -> str:
-    h = b64u_encode(json.dumps(header, separators=(",", ":")).encode())
-    p = b64u_encode(json.dumps(payload, separators=(",", ":")).encode())
+    h = b64u_encode(json.dumps(header, separators=(",", ":"), allow_nan=False).encode())
+    p = b64u_encode(json.dumps(payload, separators=(",", ":"), allow_nan=False).encode())
     sig = key.sign(f"{h}.{p}".encode("ascii"))
     return f"{h}.{p}.{b64u_encode(sig)}"

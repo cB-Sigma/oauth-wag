@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import secrets
 import time
 from collections.abc import Mapping, Sequence
@@ -65,8 +66,14 @@ def sign(
         raise SignError("audience must be non-empty")
     if isinstance(ttl, bool) or not isinstance(ttl, int) or not 0 < ttl <= MAX_TTL:
         raise SignError(f"ttl must be between 1 and {MAX_TTL} seconds")
-    if nickname is not None and len(nickname) > MAX_NICKNAME:
-        raise SignError(f"nickname must be at most {MAX_NICKNAME} characters")
+    if nickname is not None and (not isinstance(nickname, str) or len(nickname) > MAX_NICKNAME):
+        raise SignError(f"nickname must be a string of at most {MAX_NICKNAME} characters")
+    if scope is not None and not isinstance(scope, str):
+        raise SignError("scope must be a string")
+    if jti is not None and (not isinstance(jti, str) or not jti):
+        raise SignError("jti must be a non-empty string")
+    if now is not None and (isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now)):
+        raise SignError("now must be a finite number")
     extra = dict(claims or {})
     bad = RESERVED_CLAIMS.intersection(extra)
     if bad:
@@ -90,4 +97,7 @@ def sign(
     header: dict[str, Any] = {"typ": "oauth-wag+jwt", "alg": key.alg}
     if key.kid is not None:
         header["kid"] = key.kid
-    return encode_compact(header, payload, key)
+    try:
+        return encode_compact(header, payload, key)
+    except (TypeError, ValueError) as exc:
+        raise SignError(f"claims are not JSON-serialisable: {exc}") from None

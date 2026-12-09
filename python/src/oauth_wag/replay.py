@@ -26,10 +26,20 @@ class AsyncReplayStore(Protocol):
         """Async variant of :meth:`ReplayStore.insert_if_absent`."""
 
 
-def replay_key(issuer: str, tenant: str | None, jti: str) -> str:
-    """Stable, bounded-length store key for (issuer, tenant, jti)."""
-    raw = "\x1f".join((issuer, tenant if tenant is not None else "\x00", jti)).encode("utf-8", "surrogatepass")
-    return "oauth-wag:jti:" + hashlib.sha256(raw).hexdigest()
+def replay_key(issuer: str, tenant_claim: str | None, tenant_value: str | None, jti: str) -> str:
+    """Store key for (issuer, tenant pin, jti); identical in every oauth-wag language.
+
+    ``"oauth-wag:jti:" + hex(sha256(f(issuer) + f(tenant_claim) + f(tenant_value) + f(jti)))``
+    where ``f`` is a netstring of the UTF-8 bytes (``b"<len>:<bytes>,"``) and ``b"~"`` for none.
+    """
+    h = hashlib.sha256()
+    for part in (issuer, tenant_claim, tenant_value, jti):
+        if part is None:
+            h.update(b"~")
+        else:
+            raw = part.encode("utf-8")
+            h.update(b"%d:%s," % (len(raw), raw))
+    return "oauth-wag:jti:" + h.hexdigest()
 
 
 class MemoryReplayStore:

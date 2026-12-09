@@ -46,6 +46,8 @@ class WagAuthProvider(AuthProvider):
         super().__init__(base_url=base_url, required_scopes=required_scopes, **kwargs)
         if verifier.issuer != tokens.issuer:
             raise ValueError("the verifier and the access-token issuer must use the same issuer")
+        if not verifier.require_resource:
+            raise ValueError("MCP requires the resource parameter: build the Verifier with require_resource=True")
         self.verifier = verifier
         self.tokens = tokens
         self.token_path = token_path

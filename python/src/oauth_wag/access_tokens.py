@@ -44,7 +44,7 @@ class AccessTokenIssuer:
     """
 
     def __init__(self, issuer: str, key: SigningKey, *, ttl: int = 300, clock: Callable[[], float] = time.time) -> None:
-        check_issuer_url(issuer)
+        check_issuer_url(issuer, allow_loopback_http=True)
         if not 0 < ttl <= 86400:
             raise ValueError("ttl must be between 1 and 86400 seconds")
         self.issuer = issuer
