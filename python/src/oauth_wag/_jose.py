@@ -63,6 +63,8 @@ def b64u_decode(text: str) -> bytes:
 
 
 MAX_JSON_DEPTH = 32
+#: Key material or unencoded payloads in the header are refused outright (RFC 8725 3.8, RFC 7797).
+REFUSED_HEADERS = ("jku", "jwk", "x5u", "x5c", "b64")
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -164,6 +166,9 @@ def parse_compact(token: str) -> ParsedJws:
     except ValueError as exc:
         raise JoseError("malformed", "assertion segment is not unpadded base64url") from exc
     header = parse_json_object(raw[0], "JOSE header")
+    refused = [h for h in REFUSED_HEADERS if h in header]
+    if refused:
+        raise JoseError("malformed", f"header parameter {refused[0]} is not allowed")
     payload = parse_json_object(raw[1], "claims set")
     return ParsedJws(header, payload, f"{parts[0]}.{parts[1]}".encode("ascii"), raw[2])
 
