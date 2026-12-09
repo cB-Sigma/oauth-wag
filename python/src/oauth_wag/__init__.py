@@ -48,7 +48,7 @@ from .replay import (
 )
 from .token_endpoint import TokenRequest, TokenRequestError, error_response, parse_token_request
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "CLAUDE_TAG_ISSUER",
