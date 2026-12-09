@@ -808,7 +808,9 @@ class ClientAuthenticator:
             fetcher,
             async_fetcher,
             SafeFetcher(
-                max_bytes=settings.max_jwks_bytes, timeout=settings.fetch_timeout, allow_loopback=settings.allow_loopback
+                max_bytes=settings.max_jwks_bytes,
+                timeout=settings.fetch_timeout,
+                allow_loopback=settings.allow_loopback,
             ),
         )
         self.replay_store = default_replay_store(replay_store)

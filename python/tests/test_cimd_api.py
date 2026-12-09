@@ -739,7 +739,6 @@ def test_settings_are_frozen_and_accept_integral_floats() -> None:
         s.allow_loopback = True  # type: ignore[misc]
 
 
-
 def test_settings_accept_the_upper_bounds() -> None:
     s = CimdSettings(issuer="https://as.example.com", max_document_bytes=1 << 20, max_jwks_bytes=1 << 20)
     assert (s.max_document_bytes, s.max_jwks_bytes, s.max_entries) == (1 << 20, 1 << 20, 10000)
@@ -891,8 +890,16 @@ def test_min_fetch_interval_runs_from_when_the_failure_completed() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ['max-age="', 'max-age="600', "max-age=" + "9" * 400, "max-age=-1", "=,=,=", " " * 50000 + "x" + " " * 50000 + "=",
-     "max-age = 600", "max-age=٦٠٠"],
+    [
+        'max-age="',
+        'max-age="600',
+        "max-age=" + "9" * 400,
+        "max-age=-1",
+        "=,=,=",
+        " " * 50000 + "x" + " " * 50000 + "=",
+        "max-age = 600",
+        "max-age=٦٠٠",
+    ],
 )
 def test_cache_ttl_never_throws_on_hostile_values(value: str) -> None:
     from oauth_wag.cimd import cache_ttl
@@ -1000,9 +1007,9 @@ def test_transient_jwks_uri_failure_keeps_old_keys_until_max_cache_ttl() -> None
     auth = ClientAuthenticator(SETTINGS, fetcher=f)
     assert auth.authenticate(_form(key, 1000, "a"), KEYED, now=1000).authenticated
     assert auth.authenticate(_form(key, 5000, "b"), KEYED, now=5000).authenticated  # 503: old key kept
-    assert auth.authenticate(_form(key, 86399, "c"), KEYED, now=86399).authenticated
+    assert auth.authenticate(_form(key, 87399, "c"), KEYED, now=87399).authenticated
     with pytest.raises(WagError) as info:  # max_cache_ttl after the last success
-        auth.authenticate(_form(key, 87000, "d"), KEYED, now=87000)
+        auth.authenticate(_form(key, 87400, "d"), KEYED, now=87400)
     assert info.value.reason == "keys_unavailable"
 
 
