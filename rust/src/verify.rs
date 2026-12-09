@@ -435,6 +435,9 @@ impl Verifier {
             Some(Value::String(s)) => Some(s.as_str()),
             Some(_) => return fail(Reason::ClaimInvalid, "scope must be a string"),
         };
+        if c.get("nickname").is_some_and(|n| !n.is_string()) {
+            return fail(Reason::ClaimInvalid, "nickname must be a string");
+        }
         // 11
         if c.contains_key("cnf") {
             return fail(
@@ -498,7 +501,13 @@ impl Verifier {
             .as_ref()
             .ok_or_else(|| WagError::new(Reason::AgentNotAllowed, "no policy"))?;
         if let Some(prefix) = &reg.subject_prefix_rule {
-            if !sub.starts_with(prefix.as_str()) {
+            let id = sub.strip_prefix(prefix.as_str());
+            if !id.is_some_and(|id| {
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            }) {
                 return fail(
                     Reason::AgentNotAllowed,
                     "sub does not belong to the pinned organization",

@@ -6,6 +6,8 @@ use ring::signature::{self, KeyPair, UnparsedPublicKey};
 use serde_json::{Map, Value};
 
 pub(crate) const MAX_ASSERTION_BYTES: usize = 16384;
+/// Key material or unencoded payloads in the header are refused outright (RFC 8725 3.8, RFC 7797).
+const REFUSED_HEADERS: &[&str] = &["jku", "jwk", "x5u", "x5c", "b64"];
 
 /// Signature algorithms a registration may allow.
 pub const SUPPORTED_ALGS: &[&str] = &["ES256", "ES384", "EdDSA", "RS256", "PS256"];
@@ -53,6 +55,9 @@ pub(crate) fn parse_compact(token: &str) -> Result<ParsedJws, String> {
         );
     }
     let header = object(&raw[0]).map_err(|e| format!("JOSE header: {e}"))?;
+    if let Some(h) = REFUSED_HEADERS.iter().find(|h| header.contains_key(**h)) {
+        return Err(format!("header parameter {h} is not allowed"));
+    }
     let payload = object(&raw[1]).map_err(|e| format!("claims set: {e}"))?;
     Ok(ParsedJws {
         header,
