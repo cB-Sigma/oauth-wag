@@ -47,6 +47,11 @@ jobs:
           grep -q "\"version\": \"$VERSION\"" typescript/package.json
           grep -q "^__version__ = \"$VERSION\"" python/src/oauth_wag/__init__.py
           if [ -f rust/Cargo.toml ]; then grep -q "^version = \"$VERSION\"" rust/Cargo.toml; fi
+      - name: CHANGELOG.md has a section for the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          grep -qx "## $VERSION" CHANGELOG.md || { echo "add a '## $VERSION' section to CHANGELOG.md"; exit 1; }
       - name: Must run on main
         run: test "${GITHUB_REF}" = "refs/heads/main" || { echo "run the release from main"; exit 1; }
       - name: Refuse to release a version that already has a release
@@ -171,17 +176,29 @@ jobs:
     permissions:
       contents: write   # creates the tag and the release
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           name: python-dist
           path: dist/
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          # The "## VERSION" section, without its heading, up to the next "## ".
+          awk -v v="## $VERSION" '/^## /{p = ($0 == v); next} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
       - name: Create the release (and the tag)
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          # The changelog section goes above GitHub's generated list of pull requests.
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "oauth-wag $VERSION" --generate-notes dist/*
+            --title "oauth-wag $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes dist/*
       - name: Tag the Go module (go/vX.Y.Z)
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "oauth-wag"
-version = "0.1.0"
+version = "0.2.0"
 description = "Verify and sign Workload Authorization Grants (WAG): the OAuth jwt-bearer profile that gives each AI agent its own short-lived identity."
 readme = "README.md"
 license = "Apache-2.0"
