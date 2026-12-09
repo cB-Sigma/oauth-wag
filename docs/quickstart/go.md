@@ -7,7 +7,7 @@ go get github.com/cB-Sigma/oauth-wag/go
 The Go module is the validator that powers
 [wag-gateway](https://github.com/cB-Sigma/wag-gateway), moved here so there
 is one Go implementation running the shared vectors. Crypto is go-jose v4;
-it needs Go 1.25 or later.
+it needs Go 1.26 or later.
 
 ## Verify grants
 
