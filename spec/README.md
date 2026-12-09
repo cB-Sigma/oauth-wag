@@ -11,9 +11,20 @@ spec/
   vectors/verify.json        verifier cases (accept / reject with a reason code)
   vectors/sign.json          signer cases
   vectors/metadata.json      RFC 8414 / RFC 9728 metadata helper cases
-  schema/vectors.schema.json JSON Schema for the three files
-  generator/                 generate.py (+ jose.py): the definitions
+  vectors/idjag.json         ID-JAG verifier, dispatch, signer and metadata cases
+  vectors/cimd.json          CIMD client_id, address, document, cache and
+                             client-assertion cases
+  schema/vectors.schema.json JSON Schema for the three WAG files
+  schema/idjag.schema.json   JSON Schema for idjag.json
+  schema/cimd.schema.json    JSON Schema for cimd.json
+  generator/                 generate.py, idjag.py, cimd.py (+ jose.py)
 ```
+
+ID-JAG and CIMD rules are in [docs/design-idjag.md](../docs/design-idjag.md) and
+[docs/design-cimd.md](../docs/design-cimd.md). Their files follow the same
+conventions as `verify.json`; the ID-JAG request adds `client_id` (the
+authenticated client, or null), `actor_token` and `dpop`, and a success result
+names the `user`, `client_id`, `scope` and `resources`.
 
 Regenerate with `python spec/generator/generate.py`; CI runs `--check`. Never
 edit the JSON by hand. The only dependency is `cryptography` ≥ 44.

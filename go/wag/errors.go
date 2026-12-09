@@ -14,6 +14,9 @@ const (
 	CodeUnsupportedGrantType   = "unsupported_grant_type"
 	CodeServerError            = "server_error"
 	CodeTemporarilyUnavailable = "temporarily_unavailable"
+	// CodeInvalidClient and CodeAccessDenied are used by the idjag and cimd packages.
+	CodeInvalidClient = "invalid_client"
+	CodeAccessDenied  = "access_denied"
 )
 
 // Reason is a stable, language-neutral refusal code shared with the
@@ -60,7 +63,10 @@ const (
 	// ActorAdministrator: trust or policy is missing at this authorization
 	// server; its administrator must act.
 	ActorAdministrator Actor = "administrator"
-	// ActorNone: a transient condition; retry later.
+	// ActorClient: the calling OAuth client sent a bad request or failed
+	// client authentication; the client must fix it (idjag and cimd).
+	ActorClient Actor = "client"
+	// ActorNone: a transient condition; retry later (the contract's "server").
 	ActorNone Actor = ""
 )
 
@@ -77,7 +83,26 @@ type Error struct {
 	// Err is an internal cause for logs only. It may contain detail that
 	// should not be returned to an unauthenticated caller.
 	Err error
+	// HTTPStatus overrides the token endpoint's HTTP status (see StatusCode);
+	// cimd sets 503 for client_metadata_unavailable, an invalid_client error.
+	HTTPStatus int
 }
+
+// StatusCode is the HTTP status of a token-endpoint error response:
+// HTTPStatus if set, 503 for temporarily_unavailable (with Retry-After), and
+// 400 otherwise.
+func (e *Error) StatusCode() int {
+	switch {
+	case e.HTTPStatus != 0:
+		return e.HTTPStatus
+	case e.Code == CodeTemporarilyUnavailable:
+		return 503
+	}
+	return 400
+}
+
+// Retryable reports whether retrying later may succeed (HTTP 503).
+func (e *Error) Retryable() bool { return e.StatusCode() == 503 }
 
 func (e *Error) Error() string {
 	if e.Err != nil {
@@ -96,6 +121,8 @@ func (e *Error) ErrorDescription() string {
 		return e.Description + " (the agent platform must correct the request)"
 	case ActorAdministrator:
 		return e.Description + " (an administrator of this authorization server must act)"
+	case ActorClient:
+		return e.Description + " (the client must correct the request)"
 	default:
 		return e.Description
 	}

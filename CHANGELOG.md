@@ -4,6 +4,13 @@ Each `## X.Y.Z` section is the top of that version's GitHub release notes: the r
 
 ## Unreleased
 
+ID-JAG and CIMD, for Python and Go (TypeScript and Rust follow):
+
+* `oauth_wag.idjag` and `github.com/cB-Sigma/oauth-wag/go/idjag`: accept Identity Assertion JWT Authorization Grants (draft-ietf-oauth-identity-assertion-authz-grant-06) at a resource authorization server, with `check`/`consume`/`verify`, typ-only dispatch between WAG and ID-JAG, a test signer and metadata profiles. Contract: [docs/design-idjag.md](docs/design-idjag.md).
+* `oauth_wag.cimd` and `.../go/cimd`: OAuth Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document-03): client_id URL checks, an SSRF-safe fetcher (every resolved address checked, then pinned; no redirects; size cap; hard deadline), document validation, caching, and `private_key_jwt` client authentication. Contract: [docs/design-cimd.md](docs/design-cimd.md).
+* Shared vectors `spec/vectors/idjag.json` and `cimd.json`.
+* Go: new `metadata` package; WAG behaviour unchanged.
+
 Go: a key carrying the registered `x5t#S256` member was skipped (the member list spelled it `x5t#s256`, so the exact-name check treated it as a case variant); such keys are usable again. `verifySignature` also checks that the key fits the algorithm.
 
 Vectors: `key-with-x5t-s256` and `jwks-duplicate-member-last-wins` (300 cases). The Python test harness now serves raw `body` responses, which it had been ignoring.

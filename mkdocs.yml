@@ -78,11 +78,14 @@ nav:
       - Rust: quickstart/rust.md
       - Go: quickstart/go.md
   - Guides:
+      - WAG, ID-JAG or CIMD?: guides/choosing.md
       - Accept Claude agents (Anthropic): guides/anthropic.md
       - MCP servers: guides/mcp.md
       - Issue grants (Workload Identity Provider): guides/issuing.md
       - Errors and troubleshooting: guides/errors.md
   - Reference:
       - Behaviour contract (design): design.md
+      - ID-JAG contract: design-idjag.md
+      - CIMD contract: design-cimd.md
       - Test vectors: vectors.md
       - Security: security.md
