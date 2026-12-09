@@ -352,12 +352,12 @@ def build_verify_cases() -> None:
          step(tok(crit=["exp"]), fail("crit_unsupported")))
 
     # ---- key material in the header is ignored -----------------------------
-    case("embedded-jwk-ignored", "A jwk header carrying the attacker's key is never used.",
+    case("header-jwk-refused", "A jwk header carrying the attacker's key is never used.",
          step(compact(header(ATTACKER, jwk=public_jwk(ATTACKER)), claims(), ATTACKER),
-              fail("key_not_found")))
-    case("jku-ignored", "A jku header pointing elsewhere is never fetched.",
+              fail("malformed")))
+    case("header-jku-refused", "A jku header pointing elsewhere is never fetched.",
          step(compact(header(ATTACKER, jku="https://evil.example/jwks.json"), claims(), ATTACKER),
-              fail("key_not_found")),
+              fail("malformed")),
          http={"https://evil.example/jwks.json": [resp(jwks(ATTACKER))]},
          expect_fetches={"https://evil.example/jwks.json": 0})
 
@@ -426,6 +426,12 @@ def build_verify_cases() -> None:
          step(tok(claims(roles=["databases-team"], platform="managed_agents")),
               ok(claims={"roles": ["databases-team"], "nickname": "Database Migration helper"})),
          tags=("accept",))
+    case("nickname-not-string", "nickname, if present, must be a string.",
+         step(tok(claims(nickname=["Ops"])), fail("claim_invalid")), tags=("claims",))
+    case("nickname-null", "A null nickname is present and invalid.",
+         step(tok(claims(nickname=None)), fail("claim_invalid")), tags=("claims",))
+    case("header-b64-refused", "The b64 header (RFC 7797 unencoded payload) is refused.",
+         step(tok(b64=False), fail("malformed")))
     case("nickname-not-identity", "nickname never authorizes: a nickname matching an allowed subject "
          "does not help.", step(tok(claims(sub="intruder/1", nickname="agent/7f3d9as3")),
                                 fail("agent_not_allowed")))
@@ -664,6 +670,12 @@ def build_verify_cases() -> None:
          registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
     case("claude-tag-sub-other-org", "Claude Tag profile: tenant matches but sub names another org.",
          step(ct(dict(ct_claims, sub=CT_SUB.replace(CT_ORG, "org_other"))), fail("agent_not_allowed")),
+         registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
+    case("claude-tag-sub-extra-path", "Claude Tag profile: the agent id is one segment of [A-Za-z0-9_-].",
+         step(ct(dict(ct_claims, sub=CT_SUB + "/x")), fail("agent_not_allowed")),
+         registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
+    case("claude-tag-sub-empty-id", "Claude Tag profile: the agent id is not empty.",
+         step(ct(dict(ct_claims, sub=f"wimse://identity.anthropic.com/org/{CT_ORG}/agent/")), fail("agent_not_allowed")),
          registrations=[ct_reg], http=copy.deepcopy(ct_http), tags=("claude_tag",))
     case("claude-tag-lifetime", "Claude Tag profile: more than 600 s is too long.",
          step(ct(dict(ct_claims, exp=NOW + 600)), fail("lifetime_exceeded")),
@@ -974,22 +986,22 @@ def build_revision_cases() -> None:
     case("eddsa-non-canonical-s", "Ed25519 signature with S >= L (malleable form) is rejected.",
          step(with_sig(ed_tok, ed_bad), fail("signature_invalid")),
          registrations=[reg(jwks=jwks(ED), algorithms=["EdDSA"])], tags=("sig",))
-    case("x5u-x5c-ignored", "x5u/x5c headers are never used.",
+    case("header-x5u-x5c-refused", "x5u/x5c headers are never used.",
          step(compact(header(ATTACKER, x5u="https://evil.example/cert", x5c=["MIIB"]), claims(), ATTACKER),
-              fail("key_not_found")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
+              fail("malformed")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
          http={WIP_JWKS: [resp(jwks(K1))], "https://evil.example/cert": [resp(jwks(ATTACKER))]},
-         expect_fetches={WIP_JWKS: 1, "https://evil.example/cert": 0}, tags=("keys",))
-    case("jku-ignored-url-registration", "jku is never fetched, also for URL-based registrations.",
+         expect_fetches={WIP_JWKS: 0, "https://evil.example/cert": 0}, tags=("keys",))
+    case("header-jku-refused-url-registration", "jku is never fetched, also for URL-based registrations.",
          step(compact(header(ATTACKER, jku="https://evil.example/jwks.json"), claims(), ATTACKER),
-              fail("key_not_found")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
+              fail("malformed")), registrations=[reg(jwks=None, jwks_uri=WIP_JWKS)],
          http={WIP_JWKS: [resp(jwks(K1))], "https://evil.example/jwks.json": [resp(jwks(ATTACKER))]},
-         expect_fetches={WIP_JWKS: 1, "https://evil.example/jwks.json": 0}, tags=("keys",))
-    case("embedded-jwk-reusing-kid", "An embedded jwk reusing a registered kid: the registered key is used.",
-         step(compact(header(K1, jwk=public_jwk(ATTACKER)), claims(), ATTACKER), fail("signature_invalid")),
+         expect_fetches={WIP_JWKS: 0, "https://evil.example/jwks.json": 0}, tags=("keys",))
+    case("header-jwk-reusing-kid-refused", "An embedded jwk reusing a registered kid: the registered key is used.",
+         step(compact(header(K1, jwk=public_jwk(ATTACKER)), claims(), ATTACKER), fail("malformed")),
          tags=("keys",))
-    case("embedded-jwk-no-kid", "An embedded jwk without kid against a one-key registration.",
+    case("header-jwk-no-kid-refused", "An embedded jwk without kid against a one-key registration.",
          step(compact(header(ATTACKER, kid=None, jwk=public_jwk(ATTACKER)), claims(), ATTACKER),
-              fail("signature_invalid")), registrations=[reg(jwks=jwks(K1))], tags=("keys",))
+              fail("malformed")), registrations=[reg(jwks=jwks(K1))], tags=("keys",))
 
     # ---- fetching and caching -----------------------------------------------------------
     url_reg = [reg(jwks=None, jwks_uri=WIP_JWKS)]

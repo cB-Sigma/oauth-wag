@@ -127,6 +127,8 @@ must produce the same reason code for the same input; the vectors enforce it.
 1. **malformed**:
    * input over 16384 bytes (UTF-8); not exactly three `.`-separated segments
      (JWE and JWS JSON serialization are rejected);
+   * a header containing `jku`, `jwk`, `x5u`, `x5c` (key material is never
+     taken from the grant) or `b64` (RFC 7797);
    * a segment that is not strict unpadded base64url: only `A–Z a–z 0–9 - _`, no
      `=`, length mod 4 ≠ 1, unused trailing bits zero (this applies to the
      signature segment too; an empty signature segment is valid base64url);
@@ -162,7 +164,7 @@ must produce the same reason code for the same input; the vectors enforce it.
    be attempted (section 8) and the selection repeated. Without `kid`: exactly
    one fitting key, never a refresh. No candidate → **key_not_found**.
    Fetch problems → **keys_unavailable** (section 8). Header `jwk`, `jku`,
-   `x5u`, `x5c` are never used.
+   `x5u`, `x5c` are refused at step 1.
 9. **signature_invalid**: no candidate key verifies the signature. ECDSA
    signatures are raw `r||s` of exactly 64 (ES256) or 96 (ES384) bytes;
    Ed25519 signatures with S ≥ L are invalid; PS256 uses a 32-byte salt.
@@ -171,8 +173,8 @@ must produce the same reason code for the same input; the vectors enforce it.
     value `null` is present and invalid. Types: `sub`, `jti` non-empty strings;
     `exp`, `iat` JSON numbers (NumericDate, compared as doubles; not
     booleans); `aud` a string or a non-empty array of strings. Then: `exp <=
-    iat` → **claim_invalid**; `nbf` if present must be a number and `scope` if
-    present a string (null included) → **claim_invalid**.
+    iat` → **claim_invalid**; `nbf` if present must be a number, and `scope` and
+    `nickname` if present strings (null included) → **claim_invalid**.
 11. **cnf_unsupported**: `cnf` present (any value).
 12. **aud_mismatch**: `aud` must be the verifier issuer (or the configured token
     endpoint) exactly, either as a string or as the only element of an array. An
@@ -272,8 +274,9 @@ pinned org (`tenant.value`, e.g. `org_…`). It expands to:
   `jwks_uri` `https://identity.anthropic.com/agents/jwks.json` (no discovery);
 * `algorithms: ["ES256"]`; tenant claim `tenant`;
 * `max_lifetime: 600` (Claude Tag grants live 10 minutes);
-* subject rule: `sub` must start with
-  `wimse://identity.anthropic.com/org/<org>/agent/` (in addition to any policy);
+* subject rule: `sub` must be exactly
+  `wimse://identity.anthropic.com/org/<org>/agent/<id>` with `<id>` one or more of
+  `[A-Za-z0-9_-]` (in addition to any policy);
 * the verifier's clock skew applies unchanged (Anthropic suggests up to 60 s
   on `exp`; set `clock_skew` accordingly if needed);
 * `typ` may also be `JWT` (any case, optional `application/`) or absent, decided

@@ -246,6 +246,7 @@ export class Verifier {
       nbf = c.nbf;
     }
     if (has(c, "scope") && typeof c.scope !== "string") throw new JoseError("claim_invalid", "scope must be a string");
+    if (has(c, "nickname") && typeof c.nickname !== "string") throw new JoseError("claim_invalid", "nickname must be a string");
 
     if (has(c, "cnf")) throw new JoseError("cnf_unsupported", "cnf (proof of possession) is not supported"); // 11
 
@@ -273,7 +274,10 @@ export class Verifier {
 
     const pol = reg.policy; // 15
     const tenant = reg.tenant ? reg.tenant.value : null;
-    if (reg.subjectPrefixRule !== undefined && !sub.startsWith(reg.subjectPrefixRule)) {
+    if (
+      reg.subjectPrefixRule !== undefined &&
+      !(sub.startsWith(reg.subjectPrefixRule) && /^[A-Za-z0-9_-]+$/.test(sub.slice(reg.subjectPrefixRule.length)))
+    ) {
       throw new JoseError("agent_not_allowed", "sub does not belong to the pinned organization");
     }
     if (pol.subjects !== undefined && !pol.subjects.includes(sub)) throw new JoseError("agent_not_allowed", "this agent is not allowed");
