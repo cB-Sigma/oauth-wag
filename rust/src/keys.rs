@@ -1,0 +1,301 @@
+//! Key sources: inline JWK Sets, jwks_uri, and OIDC / RFC 8414 discovery (docs/design.md section 8).
+
+use crate::config::{check_issuer_url, KeySourceConfig, Registration};
+use crate::errors::{Reason, WagError};
+use crate::jose::{parse_jwks, PublicKey};
+use serde_json::Value;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+/// Maximum size of a fetched document.
+pub const MAX_DOCUMENT_BYTES: usize = 1 << 20;
+
+/// A boxed future, used by the pluggable async traits.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The result of an HTTP GET.
+#[derive(Clone, Debug)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// Fetches documents over HTTPS. Implementations must not follow redirects, must enforce an
+/// overall timeout (5 s recommended) and should cap the body at 1 MiB. An `Err` is a transport failure.
+pub trait Fetcher: Send + Sync {
+    fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>>;
+}
+
+/// A fetcher that always fails: the default when the `reqwest` feature is off.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoFetcher;
+
+impl Fetcher for NoFetcher {
+    fn get<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
+        Box::pin(async {
+            Err("no HTTP fetcher configured (enable the `reqwest` feature or pass one)".to_string())
+        })
+    }
+}
+
+#[cfg(feature = "reqwest")]
+pub use reqwest_fetcher::ReqwestFetcher;
+
+#[cfg(feature = "reqwest")]
+mod reqwest_fetcher {
+    use super::*;
+    use std::time::Duration;
+
+    /// HTTPS fetcher on reqwest (rustls): no redirects, 5 s total timeout, 1 MiB limit.
+    #[derive(Clone, Debug)]
+    pub struct ReqwestFetcher {
+        client: reqwest::Client,
+    }
+
+    impl ReqwestFetcher {
+        pub fn new() -> Result<Self, String> {
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(5))
+                .https_only(true)
+                .user_agent("oauth-wag")
+                .build()
+                .map_err(|e| e.to_string())?;
+            Ok(ReqwestFetcher { client })
+        }
+    }
+
+    impl Fetcher for ReqwestFetcher {
+        fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<HttpResponse, String>> {
+            Box::pin(async move {
+                let mut resp = self
+                    .client
+                    .get(url)
+                    .header("accept", "application/json")
+                    .send()
+                    .await
+                    .map_err(|e| format!("fetch failed: {}", e.without_url()))?;
+                let status = resp.status().as_u16();
+                let mut body = Vec::new();
+                while let Some(chunk) = resp
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("fetch failed: {}", e.without_url()))?
+                {
+                    body.extend_from_slice(&chunk);
+                    if body.len() > MAX_DOCUMENT_BYTES {
+                        return Err("document too large".into());
+                    }
+                }
+                Ok(HttpResponse { status, body })
+            })
+        }
+    }
+}
+
+/// OIDC: append to the issuer; RFC 8414: insert before the path. One terminating `/` is removed.
+pub fn discovery_url(issuer: &str, oauth: bool) -> String {
+    if !oauth {
+        let base = issuer.strip_suffix('/').unwrap_or(issuer);
+        return format!("{base}/.well-known/openid-configuration");
+    }
+    let (scheme, rest) = issuer.split_once("://").unwrap_or(("https", issuer));
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let path = path.strip_suffix('/').unwrap_or(path);
+    format!("{scheme}://{host}/.well-known/oauth-authorization-server{path}")
+}
+
+#[derive(Default)]
+struct State {
+    keys: Option<Arc<Vec<PublicKey>>>,
+    fetched_at: Option<f64>,
+    attempted_at: Option<f64>,
+}
+
+pub(crate) struct KeySource {
+    issuer: String,
+    static_keys: Option<Arc<Vec<PublicKey>>>,
+    disc: Option<String>,
+    jwks_uri: Option<String>,
+    cache_ttl: f64,
+    refetch_interval: f64,
+    state: Mutex<State>,
+    refresh: async_lock::Mutex<()>,
+}
+
+fn unavailable(issuer: &str, why: &str) -> WagError {
+    WagError::new(
+        Reason::KeysUnavailable,
+        format!("cannot load keys for {issuer}: {why}"),
+    )
+}
+
+fn json(resp: Result<HttpResponse, String>, what: &str) -> Result<Value, String> {
+    let resp = resp?;
+    if resp.status != 200 {
+        return Err(format!("{what} returned HTTP {}", resp.status));
+    }
+    if resp.body.len() > MAX_DOCUMENT_BYTES {
+        return Err(format!("{what} is too large"));
+    }
+    serde_json::from_slice(&resp.body).map_err(|_| format!("{what} is not JSON"))
+}
+
+impl KeySource {
+    pub(crate) fn new(reg: &Registration, cache_ttl: f64, refetch_interval: f64) -> Self {
+        let (static_keys, disc, jwks_uri) = match &reg.keys {
+            Some(KeySourceConfig::Jwks(j)) => (
+                Some(Arc::new(parse_jwks(j).unwrap_or_default())),
+                None,
+                None,
+            ),
+            Some(KeySourceConfig::JwksUri(u)) => (None, None, Some(u.clone())),
+            Some(KeySourceConfig::DiscoveryOpenid) => {
+                (None, Some(discovery_url(&reg.issuer, false)), None)
+            }
+            Some(KeySourceConfig::DiscoveryOauth) => {
+                (None, Some(discovery_url(&reg.issuer, true)), None)
+            }
+            None => (Some(Arc::new(Vec::new())), None, None),
+        };
+        KeySource {
+            issuer: reg.issuer.clone(),
+            static_keys,
+            disc,
+            jwks_uri,
+            cache_ttl,
+            refetch_interval,
+            state: Mutex::new(State::default()),
+            refresh: async_lock::Mutex::new(()),
+        }
+    }
+
+    fn select(keys: &[PublicKey], kid: Option<&str>, alg: &str) -> Option<Vec<PublicKey>> {
+        match kid {
+            None => {
+                let fit: Vec<_> = keys.iter().filter(|k| k.fits(alg)).cloned().collect();
+                Some(if fit.len() == 1 { fit } else { Vec::new() })
+            }
+            Some(kid) => {
+                let named: Vec<_> = keys
+                    .iter()
+                    .filter(|k| k.kid.as_deref() == Some(kid))
+                    .collect();
+                if named.is_empty() {
+                    None
+                } else {
+                    Some(named.into_iter().filter(|k| k.fits(alg)).cloned().collect())
+                }
+            }
+        }
+    }
+
+    fn found(cands: Option<Vec<PublicKey>>, kid: Option<&str>) -> Result<Vec<PublicKey>, WagError> {
+        match cands {
+            Some(c) if !c.is_empty() => Ok(c),
+            _ => {
+                let what = match kid {
+                    Some(k) => format!("kid {:?}", k.chars().take(64).collect::<String>()),
+                    None => "exactly one key for this alg (no kid)".into(),
+                };
+                Err(WagError::new(
+                    Reason::KeyNotFound,
+                    format!("the registration has no usable key matching {what}"),
+                ))
+            }
+        }
+    }
+
+    fn snapshot(&self) -> (Option<Arc<Vec<PublicKey>>>, Option<f64>, Option<f64>) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.keys.clone(), s.fetched_at, s.attempted_at)
+    }
+
+    async fn try_refresh(&self, fetch: &dyn Fetcher, now: f64) -> Option<WagError> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .attempted_at = Some(now);
+        let result: Result<Vec<PublicKey>, String> = async {
+            let uri = match &self.disc {
+                Some(d) => {
+                    let doc = json(fetch.get(d).await, "discovery document")?;
+                    let o = doc
+                        .as_object()
+                        .ok_or("discovery document is not a JSON object")?;
+                    if o.get("issuer").and_then(Value::as_str) != Some(self.issuer.as_str()) {
+                        return Err(
+                            "discovery document issuer does not match the registration".to_string()
+                        );
+                    }
+                    let u = o.get("jwks_uri").and_then(Value::as_str).unwrap_or("");
+                    check_issuer_url(u, false, true)
+                        .map_err(|_| "discovery document has no https jwks_uri".to_string())?;
+                    u.to_string()
+                }
+                None => self.jwks_uri.clone().unwrap_or_default(),
+            };
+            let set = json(fetch.get(&uri).await, "JWK Set")?;
+            parse_jwks(&set).map_err(|_| "key endpoint did not return a JWK Set".to_string())
+        }
+        .await;
+        match result {
+            Ok(keys) => {
+                let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.keys = Some(Arc::new(keys));
+                s.fetched_at = Some(now);
+                None
+            }
+            Err(why) => Some(unavailable(&self.issuer, &why)),
+        }
+    }
+
+    pub(crate) async fn keys_for(
+        &self,
+        kid: Option<&str>,
+        alg: &str,
+        now: f64,
+        fetch: &dyn Fetcher,
+    ) -> Result<Vec<PublicKey>, WagError> {
+        if let Some(keys) = &self.static_keys {
+            return Self::found(Self::select(keys, kid, alg), kid);
+        }
+        let stale = |fetched: Option<f64>| fetched.is_none_or(|t| now - t >= self.cache_ttl);
+        let may =
+            |attempted: Option<f64>| attempted.is_none_or(|t| now - t >= self.refetch_interval);
+        // Fast path: fresh keys that know this kid never wait for a refresh in progress.
+        let (keys, fetched, _) = self.snapshot();
+        if let Some(keys) = &keys {
+            if !stale(fetched) {
+                if let Some(c) = Self::select(keys, kid, alg) {
+                    return Self::found(Some(c), kid);
+                }
+            }
+        }
+        let _guard = self.refresh.lock().await;
+        let (_, fetched, attempted) = self.snapshot();
+        let mut err = None;
+        if stale(fetched) && may(attempted) {
+            err = self.try_refresh(fetch, now).await;
+        }
+        let (keys, _, attempted) = self.snapshot();
+        let Some(keys) = keys else {
+            return Err(err.unwrap_or_else(|| {
+                unavailable(&self.issuer, "no successful fetch yet (retry later)")
+            }));
+        };
+        let mut cands = Self::select(&keys, kid, alg);
+        if cands.is_none() && may(attempted) {
+            if let Some(e) = self.try_refresh(fetch, now).await {
+                return Err(e);
+            }
+            let (keys, _, _) = self.snapshot();
+            cands = Self::select(keys.as_deref().map(Vec::as_slice).unwrap_or(&[]), kid, alg);
+        }
+        Self::found(cands, kid)
+    }
+}

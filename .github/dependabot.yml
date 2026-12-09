@@ -19,6 +19,10 @@ updates:
     directory: /typescript
     schedule:
       interval: weekly
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule:
+      interval: weekly
   - package-ecosystem: pip
     directory: /docs
     schedule:

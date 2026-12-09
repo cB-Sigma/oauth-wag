@@ -24,9 +24,9 @@ OAuth errors), the signer, and the RFC 8414 / RFC 9728 metadata helpers.
 
 | Language | Package | Status |
 |---|---|---|
-| Python | `oauth-wag` (PyPI) | in progress |
-| TypeScript / JavaScript | `oauth-wag` (npm) | planned |
-| Rust | `oauth-wag` (crates.io) | planned |
+| Python | `oauth-wag` (PyPI) | 0.1.0, release pending |
+| TypeScript / JavaScript | `oauth-wag` (npm) | 0.1.0, release pending |
+| Rust | `oauth-wag` (crates.io) | 0.1.0, release pending |
 | Go | `github.com/cB-Sigma/oauth-wag/go` | planned |
 
 Every library runs the same language-neutral [test vectors](spec/) so they accept
