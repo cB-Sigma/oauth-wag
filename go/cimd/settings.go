@@ -74,6 +74,9 @@ type Settings struct {
 	FetchTimeout time.Duration
 	// MinCacheTTL and MaxCacheTTL bound how long a document is cached.
 	MinCacheTTL, MaxCacheTTL time.Duration
+	// MaxJWKSBytes bounds a fetched jwks_uri key set (1 to
+	// MaxDocumentBytesLimit, default 16384).
+	MaxJWKSBytes int64
 	// MaxEntries bounds the resolver's state: at most this many cached
 	// documents and at most this many remembered failures (oldest evicted
 	// first), and as many cached jwks_uri key sets.
@@ -103,12 +106,14 @@ func DefaultSettings(issuer string) Settings {
 		MaxCacheTTL:          86400 * time.Second,
 		MinFetchInterval:     10 * time.Second,
 		MaxEntries:           10000,
+		MaxJWKSBytes:         16384,
 		ClockSkew:            30 * time.Second,
 		MaxAssertionLifetime: 300 * time.Second,
 	}
 }
 
-// MaxDocumentBytesLimit is the largest accepted MaxDocumentBytes (1 MiB).
+// MaxDocumentBytesLimit is the largest accepted MaxDocumentBytes and
+// MaxJWKSBytes (1 MiB).
 const MaxDocumentBytesLimit = 1 << 20
 
 var (
@@ -182,6 +187,8 @@ func (s *Settings) Validate() error {
 	switch {
 	case s.MaxDocumentBytes < 1 || s.MaxDocumentBytes > MaxDocumentBytesLimit:
 		return cfgErr("verifier_invalid", "max_document_bytes must be between 1 and %d", MaxDocumentBytesLimit)
+	case s.MaxJWKSBytes < 1 || s.MaxJWKSBytes > MaxDocumentBytesLimit:
+		return cfgErr("verifier_invalid", "max_jwks_bytes must be between 1 and %d", MaxDocumentBytesLimit)
 	case s.MaxEntries < 1:
 		return cfgErr("verifier_invalid", "max_entries must be at least 1")
 	case s.MinCacheTTL < time.Second || s.MaxCacheTTL < time.Second || s.MaxAssertionLifetime < time.Second:
@@ -230,7 +237,7 @@ func ParseSettings(raw []byte) (*Settings, error) {
 	known := map[string]bool{"issuer": true, "token_endpoint": true, "trusted_identifiers": true,
 		"allowed_hosts": true, "allow_query": true, "auth_methods": true, "grant_types": true,
 		"response_types": true, "max_document_bytes": true, "fetch_timeout": true, "min_cache_ttl": true,
-		"max_cache_ttl": true, "min_fetch_interval": true, "max_entries": true, "clock_skew": true, "max_assertion_lifetime": true,
+		"max_cache_ttl": true, "min_fetch_interval": true, "max_entries": true, "max_jwks_bytes": true, "clock_skew": true, "max_assertion_lifetime": true,
 		"allow_loopback": true}
 	for k, v := range m {
 		if !known[k] {
@@ -286,12 +293,14 @@ func ParseSettings(raw []byte) (*Settings, error) {
 			*dst = jsonconf.Secs(n)
 		}
 	}
-	if v, ok := m["max_document_bytes"]; ok {
-		n, ok := jsonconf.Integer(v)
-		if !ok {
-			return nil, cfgErr("verifier_invalid", "max_document_bytes must be an integer")
+	for k, dst := range map[string]*int64{"max_document_bytes": &s.MaxDocumentBytes, "max_jwks_bytes": &s.MaxJWKSBytes} {
+		if v, ok := m[k]; ok {
+			n, ok := jsonconf.Integer(v)
+			if !ok {
+				return nil, cfgErr("verifier_invalid", "%s must be an integer", k)
+			}
+			*dst = n
 		}
-		s.MaxDocumentBytes = n
 	}
 	if v, ok := m["max_entries"]; ok {
 		n, ok := jsonconf.Integer(v)

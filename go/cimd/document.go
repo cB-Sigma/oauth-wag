@@ -106,6 +106,9 @@ func ValidateDocument(clientID string, body []byte, s *Settings) (*Metadata, err
 			return invalid("jwks_uri must be an https URL")
 		}
 		host := strings.ToLower(pu.Hostname())
+		if !numericHostOK(host) {
+			return invalid("jwks_uri host is a non-canonical IPv4 spelling")
+		}
 		if hostRefused(host, s.AllowLoopback) {
 			return invalid("jwks_uri host is localhost or a special-use address")
 		}

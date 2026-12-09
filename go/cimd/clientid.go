@@ -118,6 +118,30 @@ func hostRefused(host string, allowLoopback bool) bool {
 	return ok && IsSpecialUse(ip)
 }
 
+// numericHostOK is section 3 step 5's IPv4 spelling rule: a host whose
+// last label is all digits or starts with 0x must be a canonical
+// dotted-decimal IPv4 address (four parts 0-255, no leading zeros), since
+// URL parsers turn spellings such as 127.1, 2130706433 or 0177.0.0.1 into
+// other addresses. IPv6 literals and ordinary names pass.
+func numericHostOK(host string) bool {
+	if strings.Contains(host, ":") {
+		return true
+	}
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	allDigits := last != ""
+	for i := 0; i < len(last); i++ {
+		if last[i] < '0' || last[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if !allDigits && !strings.HasPrefix(strings.ToLower(last), "0x") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is4() && ip.String() == host
+}
+
 func hostAllowed(host string, patterns []string) bool {
 	if patterns == nil {
 		return true
@@ -180,6 +204,9 @@ func CheckClientID(clientID string, s *Settings) error {
 	}
 	if m[5] != "" && !s.AllowQuery {
 		return invalid("client_id must not have a query")
+	}
+	if !numericHostOK(host) {
+		return invalid("client_id host is a non-canonical IPv4 spelling")
 	}
 	if hostRefused(host, s.AllowLoopback) {
 		return invalid("client_id host is localhost or a special-use address")

@@ -121,7 +121,8 @@ type vfile struct {
 			Form   map[string]any `json:"form"`
 			Expect struct {
 				bad
-				ClientID string `json:"client_id"`
+				ClientID      string `json:"client_id"`
+				Authenticated *bool  `json:"authenticated"`
 			} `json:"expect"`
 		} `json:"steps"`
 	} `json:"client_assertion"`
@@ -335,8 +336,14 @@ func TestClientAssertionVectors(t *testing.T) {
 				if err != nil {
 					t.Fatalf("step %d: %v", si, err)
 				}
-				if got != x.ClientID {
-					t.Fatalf("step %d: client %q; want %q", si, got, x.ClientID)
+				if got.ClientID != x.ClientID {
+					t.Fatalf("step %d: client %q; want %q", si, got.ClientID, x.ClientID)
+				}
+				if x.Authenticated == nil {
+					t.Fatalf("step %d: vector has no authenticated", si)
+				}
+				if got.Authenticated != *x.Authenticated {
+					t.Fatalf("step %d: authenticated %v; want %v", si, got.Authenticated, *x.Authenticated)
 				}
 			}
 		})

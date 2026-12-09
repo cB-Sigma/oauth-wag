@@ -115,6 +115,8 @@ func (r *Resolver) Resolve(ctx context.Context, clientID string) (*Metadata, err
 		}
 		return r.fetch(ctx, clientID, now)
 	})
+	// A cancelled caller leaves; the shared fetch still settles (it is
+	// detached and bounded by FetchTimeout), so nothing stays in flight.
 	select {
 	case res := <-ch:
 		if res.Err != nil {
@@ -153,10 +155,21 @@ func (r *Resolver) lookup(clientID string, now time.Time) (*Metadata, error, boo
 // fetch runs one fetch and settles the cache. The fetch is detached from the
 // caller's cancellation (other callers may share it) and bounded by
 // FetchTimeout as a hard deadline.
-func (r *Resolver) fetch(ctx context.Context, clientID string, now time.Time) (*Metadata, error) {
+// Failures are recorded when the fetch completes, so MinFetchInterval is
+// measured from then; a panic while fetching or validating is recorded as a
+// terminal failure too.
+func (r *Resolver) fetch(ctx context.Context, clientID string, now time.Time) (md *Metadata, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			e := refuse(ReasonClientMetadataInvalid, "the client metadata document could not be processed")
+			e.Err = fmt.Errorf("cimd: panic: %v", p)
+			md, err = nil, r.terminal(clientID, e, r.now())
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.s.FetchTimeout)
 	defer cancel()
 	body, header, err := r.get(ctx, clientID)
+	now = r.now() // the fetch has completed
 	if err != nil {
 		if IsTransient(err) {
 			r.mu.Lock()
@@ -173,7 +186,7 @@ func (r *Resolver) fetch(ctx context.Context, clientID string, now time.Time) (*
 		e.Err = err
 		return nil, r.terminal(clientID, e, now)
 	}
-	md, err := ValidateDocument(clientID, body, r.s)
+	md, err = ValidateDocument(clientID, body, r.s)
 	if err != nil {
 		return nil, r.terminal(clientID, wag.AsError(err), now)
 	}

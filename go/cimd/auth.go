@@ -7,7 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,8 +22,9 @@ import (
 // ClientAssertionType is the RFC 7523 client assertion type.
 const ClientAssertionType = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
-// MaxJWKSBytes bounds a client's jwks_uri document (the WAG key-set limit).
-const MaxJWKSBytes = 1 << 20
+// MaxJWKSKeys is the most keys a client key set (inline jwks or jwks_uri)
+// may hold.
+const MaxJWKSKeys = 16
 
 // ClientAssertionReplayKey is the replay-store key of a client assertion,
 // identical in every oauth-wag language:
@@ -40,7 +43,7 @@ func ClientAssertionReplayKey(clientID, jti string) string {
 // AuthOptions configure an Authenticator.
 type AuthOptions struct {
 	// HTTPClient fetches jwks_uri documents. Default: NewSafeHTTPClient with
-	// MaxJWKSBytes and the settings' FetchTimeout and AllowLoopback.
+	// the settings' MaxJWKSBytes, FetchTimeout and AllowLoopback.
 	HTTPClient *http.Client
 	// Now overrides the clock (tests).
 	Now func() time.Time
@@ -76,7 +79,7 @@ func NewAuthenticator(s *Settings, replay wag.ReplayCache, opt AuthOptions) (*Au
 		return nil, cfgErr("verifier_invalid", "a replay store is required")
 	}
 	if opt.HTTPClient == nil {
-		opt.HTTPClient = NewSafeHTTPClient(FetchOptions{MaxBytes: MaxJWKSBytes, Timeout: vs.FetchTimeout,
+		opt.HTTPClient = NewSafeHTTPClient(FetchOptions{MaxBytes: vs.MaxJWKSBytes, Timeout: vs.FetchTimeout,
 			AllowLoopback: vs.AllowLoopback})
 	}
 	if opt.Now == nil {
@@ -279,23 +282,41 @@ func (a *Authenticator) authenticate(ctx context.Context, form url.Values, autho
 	return cid, nil
 }
 
+// jwksHostOK applies the client_id host rules (IPv4 spelling, localhost
+// and special-use literals, allowed_hosts) to a jwks_uri.
+func jwksHostOK(raw string, s *Settings) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return numericHostOK(host) && !hostRefused(host, s.AllowLoopback) && hostAllowed(host, s.AllowedHosts)
+}
+
 // emptyKeys is a key source without keys (an inline JWK Set with no usable key).
 type emptyKeys struct{}
 
 func (emptyKeys) Keys(context.Context, string) ([]jose.JSONWebKey, error) { return nil, nil }
+
+// staticKeys is a parsed inline JWK Set.
+type staticKeys []jose.JSONWebKey
+
+func (k staticKeys) Keys(context.Context, string) ([]jose.JSONWebKey, error) {
+	return slices.Clone(k), nil
+}
 
 func (a *Authenticator) source(md *Metadata) (keys.Source, error) {
 	if md.JWKSURI == "" {
 		if len(md.JWKS) == 0 {
 			return emptyKeys{}, nil
 		}
-		st, err := keys.NewStatic(md.JWKS)
-		if err != nil {
+		ks, err := parseClientJWKS(md.JWKS)
+		if err != nil { // an invalid set: no key verifies
 			return emptyKeys{}, nil
 		}
-		return st, nil
+		return staticKeys(ks), nil
 	}
-	if err := wag.CheckURL(md.JWKSURI, a.s.AllowLoopback, true); err != nil {
+	if err := wag.CheckURL(md.JWKSURI, a.s.AllowLoopback, true); err != nil || !jwksHostOK(md.JWKSURI, a.s) {
 		return nil, refuse(ReasonClientAssertionInvalid, "the client's jwks_uri cannot be used")
 	}
 	k := [2]string{md.ClientID, md.JWKSURI}

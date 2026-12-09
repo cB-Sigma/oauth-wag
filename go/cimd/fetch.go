@@ -153,6 +153,9 @@ func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	default:
 		return nil, fmt.Errorf("%w: only https URLs are fetched", ErrRefused)
 	}
+	if !numericHostOK(host) {
+		return nil, fmt.Errorf("%w: non-canonical IPv4 host", ErrRefused)
+	}
 	if isLoopbackName(host) && !t.opt.AllowLoopback {
 		return nil, fmt.Errorf("%w: localhost is never fetched", ErrRefused)
 	}

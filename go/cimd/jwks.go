@@ -2,6 +2,7 @@ package cimd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -93,7 +94,15 @@ func (k *remoteKeys) Keys(ctx context.Context, kid string) ([]jose.JSONWebKey, e
 
 // fetch performs one fetch, detached from the caller's cancellation and
 // bounded by FetchTimeout, and settles the cache.
-func (k *remoteKeys) fetch(ctx context.Context) error {
+func (k *remoteKeys) fetch(ctx context.Context) (err error) {
+	defer func() {
+		if p := recover(); p != nil { // recorded as a terminal failure
+			err = fmt.Errorf("%w: panic: %v", errKeysTerminal, p)
+			k.mu.Lock()
+			k.keys, k.lastErr, k.triedAt = nil, err, k.now()
+			k.mu.Unlock()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), k.s.FetchTimeout)
 	defer cancel()
 	k.mu.Lock()
@@ -104,6 +113,7 @@ func (k *remoteKeys) fetch(ctx context.Context) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	now := k.now()
+	k.triedAt = now // the rate limit runs from the end of the attempt
 	switch {
 	case err == nil:
 		k.keys, k.fetchedAt, k.lastErr = ks, now, nil
@@ -133,8 +143,8 @@ func (k *remoteKeys) get(ctx context.Context) ([]jose.JSONWebKey, http.Header, e
 	}
 	var body []byte
 	if err == nil {
-		body, err = io.ReadAll(io.LimitReader(resp.Body, MaxJWKSBytes+1))
-		if err == nil && len(body) > MaxJWKSBytes {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, k.s.MaxJWKSBytes+1))
+		if err == nil && int64(len(body)) > k.s.MaxJWKSBytes {
 			err = ErrTooLarge
 		}
 	}
@@ -144,9 +154,38 @@ func (k *remoteKeys) get(ctx context.Context) ([]jose.JSONWebKey, http.Header, e
 		}
 		return nil, nil, fmt.Errorf("%w: %w", errKeysTerminal, err)
 	}
-	ks, err := keys.ParseJWKS(body)
+	ks, err := parseClientJWKS(body)
 	if err != nil { // invalid set, or no usable key
 		return nil, nil, fmt.Errorf("%w: %w", errKeysTerminal, err)
 	}
 	return ks, resp.Header, nil
+}
+
+// parseClientJWKS parses a client key set (inline or fetched): at most
+// MaxJWKSKeys entries and no two with the same kid, then the WAG key-set
+// rules (keys.ParseJWKS; ErrNoKeys when none is usable).
+func parseClientJWKS(b []byte) ([]jose.JSONWebKey, error) {
+	var set struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(b, &set); err != nil {
+		return nil, fmt.Errorf("cimd: parse JWK Set: %w", err)
+	}
+	if len(set.Keys) > MaxJWKSKeys {
+		return nil, fmt.Errorf("cimd: a client key set may hold at most %d keys", MaxJWKSKeys)
+	}
+	seen := map[string]bool{}
+	for _, k := range set.Keys {
+		var m struct {
+			Kid *string `json:"kid"`
+		}
+		if json.Unmarshal(k, &m) != nil || m.Kid == nil {
+			continue
+		}
+		if seen[*m.Kid] {
+			return nil, fmt.Errorf("cimd: two keys in the set have kid %q", *m.Kid)
+		}
+		seen[*m.Kid] = true
+	}
+	return keys.ParseJWKS(b)
 }
