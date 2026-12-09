@@ -78,6 +78,7 @@
     "min_cache_ttl": 300,
     "max_cache_ttl": 86400,
     "min_fetch_interval": 10,
+    "max_entries": 10000,
     "clock_skew": 30,
     "max_assertion_lifetime": 300,
     "allow_loopback": false
@@ -213,6 +214,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -303,6 +305,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": true
@@ -333,6 +336,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": true
@@ -363,6 +367,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": true
@@ -393,6 +398,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": true
@@ -423,6 +429,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -456,6 +463,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -489,6 +497,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -522,6 +531,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -555,6 +565,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -588,6 +599,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -633,6 +645,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -663,6 +676,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -1062,6 +1076,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -1126,6 +1141,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -1317,6 +1333,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -1529,6 +1546,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -1576,6 +1594,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false,
@@ -1965,6 +1984,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2026,6 +2046,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2087,6 +2108,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2148,6 +2170,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2209,6 +2232,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2271,6 +2295,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2331,6 +2356,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2392,6 +2418,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2460,6 +2487,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2534,6 +2562,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2575,7 +2604,7 @@
     },
     {
       "id": "ca-jwks-uri-down",
-      "description": "jwks_uri unreachable.",
+      "description": "jwks_uri unreachable (5xx): transient.",
       "settings": {
         "issuer": "https://as.example.com",
         "token_endpoint": "https://as.example.com/token",
@@ -2597,6 +2626,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2630,6 +2660,123 @@
       ]
     },
     {
+      "id": "ca-jwks-uri-404",
+      "description": "jwks_uri gone (404): terminal, the assertion is refused.",
+      "settings": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "trusted_identifiers": [],
+        "allow_query": false,
+        "auth_methods": [
+          "private_key_jwt",
+          "none"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "max_document_bytes": 5120,
+        "min_cache_ttl": 300,
+        "max_cache_ttl": 86400,
+        "min_fetch_interval": 10,
+        "max_entries": 10000,
+        "clock_skew": 30,
+        "max_assertion_lifetime": 300,
+        "allow_loopback": false
+      },
+      "metadata": {
+        "client_id": "https://app.example.com/oauth/client.json",
+        "auth_method": "private_key_jwt",
+        "jwks_uri": "https://app.example.com/oauth/jwks.json"
+      },
+      "http": {
+        "https://app.example.com/oauth/jwks.json": [
+          {
+            "status": 404
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "form": {
+            "client_id": "https://app.example.com/oauth/client.json",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImp0aSI6ImNhLTEiLCJpYXQiOjE3ODUyNzE2OTUsImV4cCI6MTc4NTI3MTc1NX0.sEF-Gqa5TGHTRcUkFygu2IQqenq4zhJCqaEzC3FEPTLGgjUaX3RyGg1wh35wnWGYi-jd8ISMqQOsjwi7gDpDEw"
+          },
+          "expect": {
+            "ok": false,
+            "reason": "client_assertion_invalid",
+            "error": "invalid_client"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ca-jwks-uri-empty",
+      "description": "An empty key set: no usable key, refused.",
+      "settings": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "trusted_identifiers": [],
+        "allow_query": false,
+        "auth_methods": [
+          "private_key_jwt",
+          "none"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "max_document_bytes": 5120,
+        "min_cache_ttl": 300,
+        "max_cache_ttl": 86400,
+        "min_fetch_interval": 10,
+        "max_entries": 10000,
+        "clock_skew": 30,
+        "max_assertion_lifetime": 300,
+        "allow_loopback": false
+      },
+      "metadata": {
+        "client_id": "https://app.example.com/oauth/client.json",
+        "auth_method": "private_key_jwt",
+        "jwks_uri": "https://app.example.com/oauth/jwks.json"
+      },
+      "http": {
+        "https://app.example.com/oauth/jwks.json": [
+          {
+            "status": 200,
+            "json": {
+              "keys": []
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "now": 1785271700,
+          "form": {
+            "client_id": "https://app.example.com/oauth/client.json",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "client_assertion": "eyJ0eXAiOiJjbGllbnQtYXV0aGVudGljYXRpb24rand0IiwiYWxnIjoiRVMyNTYiLCJraWQiOiJ3aXAtZXMyNTYtMiJ9.eyJpc3MiOiJodHRwczovL2FwcC5leGFtcGxlLmNvbS9vYXV0aC9jbGllbnQuanNvbiIsInN1YiI6Imh0dHBzOi8vYXBwLmV4YW1wbGUuY29tL29hdXRoL2NsaWVudC5qc29uIiwiYXVkIjoiaHR0cHM6Ly9hcy5leGFtcGxlLmNvbSIsImp0aSI6ImNhLTEiLCJpYXQiOjE3ODUyNzE2OTUsImV4cCI6MTc4NTI3MTc1NX0.sEF-Gqa5TGHTRcUkFygu2IQqenq4zhJCqaEzC3FEPTLGgjUaX3RyGg1wh35wnWGYi-jd8ISMqQOsjwi7gDpDEw"
+          },
+          "expect": {
+            "ok": false,
+            "reason": "client_assertion_invalid",
+            "error": "invalid_client"
+          }
+        }
+      ]
+    },
+    {
       "id": "ca-none-ok",
       "description": "A public client sends no authentication.",
       "settings": {
@@ -2653,6 +2800,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2699,6 +2847,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2748,6 +2897,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2796,6 +2946,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2844,6 +2995,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2891,6 +3043,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -2951,6 +3104,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3013,6 +3167,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3076,6 +3231,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3138,6 +3294,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3200,6 +3357,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3262,6 +3420,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3324,6 +3483,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3386,6 +3546,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3448,6 +3609,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3510,6 +3672,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3572,6 +3735,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3634,6 +3798,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3696,6 +3861,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3758,6 +3924,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3820,6 +3987,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3882,6 +4050,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -3944,6 +4113,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4006,6 +4176,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4068,6 +4239,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4130,6 +4302,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4192,6 +4365,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4254,6 +4428,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4316,6 +4491,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4378,6 +4554,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false
@@ -4440,6 +4617,7 @@
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": false

@@ -36,6 +36,7 @@ the draft's.
 | `fetch_timeout` | 5 s | |
 | `min_cache_ttl` / `max_cache_ttl` | 300 s / 86400 s | §6.2 bounds. |
 | `min_fetch_interval` | 10 s | Minimum time between fetch attempts for one `client_id` after a failure. |
+| `max_entries` | 10000 | Bound on cached documents and remembered failures. |
 | `clock_skew`, `max_assertion_lifetime` | 30 s / 300 s | For client assertions. |
 | `allow_loopback` | false | Development only (§10.7): permits `localhost`/loopback hosts and addresses, and `http` for them. |
 
@@ -80,14 +81,22 @@ proxy), so DNS rebinding cannot swap in an internal address. The same check, and
 
 ## 5. Fetching (§6, §10.7, §10.11, §11.1)
 
-`GET`, `Accept: application/json`, no cookies or credentials, no redirects
+`GET`, `Accept: application/json`, `Accept-Encoding: identity` (compressed
+responses are never requested or decoded, so the size cap counts bytes read
+from the network), no cookies or credentials, no redirects
 (a 3xx is an error), status must be 200, at most `max_document_bytes` read (more
 is an error), `fetch_timeout` as a hard deadline for the whole exchange: when it
 passes the connection is closed, whatever stage it is in (a server dripping
 bytes cannot hold it open). Failures are **client_metadata_unavailable**
-[`invalid_client`, HTTP 503] for connection errors, timeouts and 5xx
-(transient), and **client_metadata_invalid** [`invalid_client`] for everything
-else, including malformed HTTP (terminal).
+[`invalid_client`, HTTP 503] only for connection refused/reset, temporary DNS
+failures, timeouts and 5xx (transient), and **client_metadata_invalid**
+[`invalid_client`] for everything else, including malformed HTTP, TLS
+certificate failures, other status codes and errors the fetcher cannot classify
+(terminal).
+
+The resolver's state is bounded: at most `max_entries` cached documents and at
+most `max_entries` remembered failures (oldest evicted first, in O(1) or
+O(log n) per operation).
 
 Concurrent resolutions of one `client_id` share a single fetch. After a failed
 fetch, the same `client_id` is not fetched again for `min_fetch_interval`
@@ -163,8 +172,15 @@ With `private_key_jwt` (RFC 7523 §2.2 and §3), in order, every failure
    `oauth-wag+jwt`, `oauth-id-jag+jwt`, `at+jwt` — is refused, so other tokens
    cannot be replayed as client assertions.
 4. `alg` in the shared allowed set; no `crit`.
-5. Keys: the document's `jwks`, or `jwks_uri` fetched under §4–§5 (cached like
-   WAG keys); key selection and signature as WAG steps 8–9.
+5. Keys: the document's `jwks`, or `jwks_uri` fetched under §4–§5; key
+   selection and signature as WAG steps 8–9. Fetched key sets are cached under
+   §7's rules and refetched (rate-limited like WAG keys) for an unknown `kid`.
+   So that a client can revoke a key: a terminal failure (any status other than
+   200 and 5xx, an invalid set, or a set with no usable key) drops the cached
+   keys at once → keys_unavailable is **not** used; the assertion fails with
+   client_assertion_invalid. Only a transient failure keeps serving the old
+   keys, and never longer than `max_cache_ttl` after the last successful
+   fetch (then keys_unavailable).
 6. `iss` and `sub` both equal the `client_id`; a `client_id` form parameter, if
    sent, equals it too.
 7. `aud`: a single string equal to the `issuer`, or the `token_endpoint` if

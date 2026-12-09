@@ -6943,6 +6943,169 @@
       "expect_config_error": "policy_invalid"
     },
     {
+      "id": "config-policy-email-verified",
+      "description": "email_verified is a boolean and cannot be a policy claim.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "claims": {
+              "email_verified": [
+                "true"
+              ]
+            }
+          },
+          "trust_email": true
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-scopes-empty",
+      "description": "An empty scopes list.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "scopes": []
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-claims-empty-list",
+      "description": "A policy claim with no allowed values.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "claims": {
+              "groups": []
+            }
+          }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
       "id": "config-ambiguous",
       "description": "Two unpinned registrations for one issuer.",
       "tags": [

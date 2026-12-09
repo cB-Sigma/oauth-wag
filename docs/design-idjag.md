@@ -82,9 +82,11 @@ The WAG verifier settings (design.md §3) with these differences:
 | `scopes` | Allowed scopes; granted scopes are intersected with it. Absent = the grant's scopes as issued. |
 | `default_scope` | Granted when the grant has no `scope` claim. Must be within `scopes`. |
 
-Policy `claims` may name `email` or `email_verified` only when the
-registration sets `trust_email`, and `aud_sub` only with `trust_aud_sub`
-(`policy_invalid`). The result's `claims` still holds every verified claim;
+Policy `claims` may name `email` only when the registration sets
+`trust_email`, and `aud_sub` only with `trust_aud_sub`; `email_verified` (a
+boolean) can never be named, since claim values match strings only
+(`policy_invalid`). An empty `scopes` list, or a `claims` entry with an empty
+list, is `policy_invalid` (as empty `clients` and `subjects` are). The result's `claims` still holds every verified claim;
 use `email`/`aud_sub` from the result, which are gated, not `claims`.
 
 Unlike WAG, an issuer-only policy is allowed: the IdP already decided which

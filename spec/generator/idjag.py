@@ -431,6 +431,11 @@ def build_cases() -> None:
                 [reg(policy={"claims": {"email": ["pat@corp.example"]}})], "policy_invalid")
     config_case("config-policy-aud-sub-untrusted", "A policy may match aud_sub only when the registration trusts it.",
                 [reg(policy={"claims": {"aud_sub": ["u-77"]}})], "policy_invalid")
+    config_case("config-policy-email-verified", "email_verified is a boolean and cannot be a policy claim.",
+                [reg(trust_email=True, policy={"claims": {"email_verified": ["true"]}})], "policy_invalid")
+    config_case("config-scopes-empty", "An empty scopes list.", [reg(policy={"scopes": []})], "policy_invalid")
+    config_case("config-claims-empty-list", "A policy claim with no allowed values.",
+                [reg(policy={"claims": {"groups": []}})], "policy_invalid")
     config_case("config-ambiguous", "Two unpinned registrations for one issuer.",
                 [reg(id="a"), reg(id="b")], "issuer_ambiguous")
     config_case("config-ambiguous-same-tenant", "Two registrations pinning the same tenant.",

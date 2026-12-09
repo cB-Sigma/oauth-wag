@@ -47,6 +47,7 @@ def settings(**over: Any) -> dict[str, Any]:
         "min_cache_ttl": 300,
         "max_cache_ttl": 86400,
         "min_fetch_interval": 10,
+        "max_entries": 10000,
         "clock_skew": 30,
         "max_assertion_lifetime": 300,
         "allow_loopback": False,
@@ -415,8 +416,12 @@ def client_assertion_cases() -> list[dict[str, Any]]:
     c("ca-replay", "A client assertion is single use.", [(form(), ok()), (form(), bad("client_assertion_replay"))])
     c("ca-replay-store-down", "Replay store failure fails closed.", [(form(), bad("replay_unavailable"))],
       replay_store="failing")
-    c("ca-jwks-uri-down", "jwks_uri unreachable.", [(form(), bad("keys_unavailable"))], metadata=meta_uri,
-      http={CLIENT_JWKS: [{"status": 503}]})
+    c("ca-jwks-uri-down", "jwks_uri unreachable (5xx): transient.", [(form(), bad("keys_unavailable"))],
+      metadata=meta_uri, http={CLIENT_JWKS: [{"status": 503}]})
+    c("ca-jwks-uri-404", "jwks_uri gone (404): terminal, the assertion is refused.",
+      [(form(), bad("client_assertion_invalid"))], metadata=meta_uri, http={CLIENT_JWKS: [{"status": 404}]})
+    c("ca-jwks-uri-empty", "An empty key set: no usable key, refused.",
+      [(form(), bad("client_assertion_invalid"))], metadata=meta_uri, http={CLIENT_JWKS: [g.resp({"keys": []})]})
 
     c("ca-none-ok", "A public client sends no authentication.", [({"client_id": CLIENT}, ok())], metadata=meta_none)
     c("ca-none-with-assertion", "A public client must not send a client assertion (§5-5).",
