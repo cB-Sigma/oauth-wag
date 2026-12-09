@@ -83,6 +83,10 @@ pub struct CimdSettings {
     pub max_cache_ttl: i64,
     /// Seconds before a `client_id` whose fetch failed is fetched again [0, 86400].
     pub min_fetch_interval: f64,
+    /// Bound on cached documents and on remembered failures (oldest evicted first).
+    pub max_entries: i64,
+    /// Read limit for a document's `jwks_uri` key set, in bytes.
+    pub max_jwks_bytes: i64,
     pub clock_skew: i64,
     pub max_assertion_lifetime: i64,
     /// Development only: `localhost`/loopback hosts and addresses, and `http` for them.
@@ -110,6 +114,8 @@ impl CimdSettings {
             min_cache_ttl: 300,
             max_cache_ttl: 86400,
             min_fetch_interval: 10.0,
+            max_entries: 10000,
+            max_jwks_bytes: 16384,
             clock_skew: 30,
             max_assertion_lifetime: 300,
             allow_loopback: false,
@@ -137,6 +143,8 @@ impl CimdSettings {
             "min_cache_ttl",
             "max_cache_ttl",
             "min_fetch_interval",
+            "max_entries",
+            "max_jwks_bytes",
             "clock_skew",
             "max_assertion_lifetime",
             "allow_loopback",
@@ -217,6 +225,8 @@ impl CimdSettings {
         int("max_document_bytes", &mut s.max_document_bytes);
         int("min_cache_ttl", &mut s.min_cache_ttl);
         int("max_cache_ttl", &mut s.max_cache_ttl);
+        int("max_entries", &mut s.max_entries);
+        int("max_jwks_bytes", &mut s.max_jwks_bytes);
         int("clock_skew", &mut s.clock_skew);
         int("max_assertion_lifetime", &mut s.max_assertion_lifetime);
         let mut float = |k: &str, target: &mut f64| match o.get(k) {
@@ -287,9 +297,11 @@ impl CimdSettings {
             || self.min_cache_ttl < 1
             || self.max_cache_ttl < 1
             || self.max_assertion_lifetime < 1
+            || self.max_entries < 1
+            || self.max_jwks_bytes < 1
         {
             return bad(
-                "max_document_bytes, cache TTLs and max_assertion_lifetime must be at least 1",
+                "max_document_bytes, max_jwks_bytes, max_entries, cache TTLs and max_assertion_lifetime must be at least 1",
             );
         }
         if !(0.0..=86400.0).contains(&self.min_fetch_interval) {
@@ -398,6 +410,30 @@ fn host_ip(host: &str) -> Option<IpAddr> {
     h.parse().ok()
 }
 
+/// Section 3 step 5: a host whose last label is all digits or starts with `0x` must be a
+/// canonical dotted-decimal IPv4 address (four parts 0-255, no leading zeros). URL parsers read
+/// `127.1`, `2130706433`, `0x7f.1` or `0177.0.0.1` as other addresses.
+fn numeric_host_ok(host: &str) -> bool {
+    if host.starts_with('[') {
+        return true;
+    }
+    let last = host.rsplit('.').next().unwrap_or("");
+    let numeric = (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
+        || last.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x"));
+    if !numeric {
+        return true;
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 3
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && (p.len() == 1 || !p.starts_with('0'))
+                && p.parse::<u16>().is_ok_and(|n| n <= 255)
+        })
+}
+
 /// localhost names and loopback IP literals (lower-case host).
 fn is_loopback_host(host: &str) -> bool {
     is_loopback_name(host) || host_ip(host).is_some_and(is_loopback_ip)
@@ -477,6 +513,9 @@ pub fn check_client_id(url: &str, settings: &CimdSettings) -> Result<(), WagErro
         return invalid("client_id is not a valid URL (userinfo, host or port)");
     };
     let host = u.host.to_ascii_lowercase();
+    if !numeric_host_ok(&host) {
+        return invalid("a numeric client_id host must be a dotted-decimal IPv4 address");
+    }
     if !u.https && !is_loopback_host(&host) {
         return invalid("http is only allowed for loopback hosts in development");
     }
@@ -743,6 +782,9 @@ pub fn validate_document(
                 .or_else(|| u.strip_prefix("http://"))
                 .unwrap_or("");
             let host = &rest[..url_host(rest).0];
+            if !numeric_host_ok(host) {
+                return invalid("a numeric jwks_uri host must be a dotted-decimal IPv4 address");
+            }
             if host_refused(host, settings.allow_loopback) {
                 return invalid("jwks_uri host is localhost or a special-use address");
             }
@@ -932,7 +974,8 @@ fn parse_directive(d: &str) -> Option<(&str, Option<&str>)> {
     }
     let value = rest.strip_prefix('=')?.trim_start();
     let ok = if let Some(inner) = value.strip_prefix('"') {
-        inner.find('"') == Some(inner.len() - 1)
+        // The only quote must be the closing one (`max-age="` has none).
+        inner.find('"').is_some_and(|i| i + 1 == inner.len())
     } else {
         !value.contains(char::is_whitespace)
     };

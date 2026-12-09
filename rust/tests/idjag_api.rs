@@ -89,6 +89,16 @@ async fn consume_rechecks_expiry() {
 }
 
 #[tokio::test]
+async fn consume_rechecks_expiry_without_single_use() {
+    let key = SigningKey::generate("ES256", Some("k1")).unwrap();
+    let v = verifier(&key, false);
+    let g = v.check(&grant(&key, 1000), &req(1001.0)).await.unwrap();
+    let e = v.consume(&g, Some(1330.0)).await.unwrap_err();
+    assert_eq!(e.reason, Reason::Expired);
+    v.consume(&g, Some(1329.0)).await.unwrap();
+}
+
+#[tokio::test]
 async fn single_use_off_and_replay_key() {
     let key = SigningKey::generate("ES256", Some("k1")).unwrap();
     let v = verifier(&key, false);
@@ -165,7 +175,7 @@ fn programmatic_config_is_validated() {
     let email_policy = IdJagRegistration::new(
         "corp",
         IDP,
-        jwks,
+        jwks.clone(),
         IdJagPolicy {
             claims: Some([("email".to_string(), vec!["a@b".to_string()])].into()),
             ..Default::default()
@@ -178,6 +188,25 @@ fn programmatic_config_is_validated() {
         ConfigErrorCode::PolicyInvalid
     );
     assert!(build(email_policy.trusting(true, false), vec![RES.into()]).is_ok());
+    let policy = |p: IdJagPolicy| IdJagRegistration::new("corp", IDP, jwks.clone(), p);
+    for bad in [
+        IdJagPolicy {
+            claims: Some([("email_verified".to_string(), vec!["true".to_string()])].into()),
+            ..Default::default()
+        },
+        IdJagPolicy {
+            claims: Some([("department".to_string(), vec![])].into()),
+            ..Default::default()
+        },
+        IdJagPolicy {
+            scopes: Some(vec![]),
+            ..Default::default()
+        },
+    ] {
+        // email_verified is refused even with trust_email
+        let r = build(policy(bad).trusting(true, true), vec![RES.into()]);
+        assert_eq!(r.unwrap_err().code, ConfigErrorCode::PolicyInvalid);
+    }
 }
 
 #[tokio::test]

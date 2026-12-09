@@ -12,7 +12,10 @@
  * const resolver = new Resolver(settings);            // Node: built-in safe fetcher
  * const clients = new ClientAuthenticator(settings);
  * const metadata = await resolver.resolve(form.get("client_id"));
- * const clientId = await clients.authenticate(form, metadata); // then hand it to an IdJagVerifier
+ * const client = await clients.authenticate(form, metadata);
+ * // Only a verified credential (private_key_jwt) authenticates a client: a public client (method
+ * // `none`) presenting an ID-JAG must get client_auth_required, so pass null for it.
+ * const grant = await idjag.verify(assertion, { clientId: client.authenticated ? client.client_id : null, resource });
  * ```
  *
  * **Runtimes.** The built-in fetcher ({@link createSafeFetcher}) runs on Node only: it resolves the
@@ -28,16 +31,27 @@
  * @module
  */
 
-import { utf8 } from "./b64.js";
+import { utf8, utf8Strict } from "./b64.js";
 import { HOST, PATH, PCHAR, checkIssuerUrl, isObj } from "./config.js";
 import { CIMD_REASONS, ConfigError, JoseError, WagError, type CimdReason } from "./errors.js";
-import { PRIVATE_MEMBERS, isSupportedAlg, parseCompact, parseJsonObject, verifySignature, type Alg, type Jwk, type ParsedJws, type PublicKey } from "./jose.js";
-import { KeySource, MAX_DOCUMENT_BYTES, type Fetcher, type HttpResponse } from "./keys.js";
+import { PRIVATE_MEMBERS, isSupportedAlg, parseCompact, parseJsonObject, parseJwks, verifySignature, type Alg, type Jwk, type ParsedJws, type PublicKey } from "./jose.js";
+import type { Fetcher, HttpResponse } from "./keys.js";
 import { MemoryReplayStore, netstringDigest, type ReplayStore } from "./replay.js";
-import { FetchRefused, createSafeFetcher, isLoopbackName, isNodeRuntime, isSpecialUse, parseIp, type SafeFetcherOptions } from "./safe-fetch.js";
+import {
+  FetchRefused,
+  FetchTimeout,
+  FetchUnavailable,
+  createSafeFetcher,
+  isLoopbackName,
+  isNodeRuntime,
+  isSpecialUse,
+  isTransientFetchError,
+  parseIp,
+  type SafeFetcherOptions,
+} from "./safe-fetch.js";
 import { MAX_CLOCK_SKEW, has, isNum, normTyp } from "./verify.js";
 
-export { CIMD_REASONS, FetchRefused, createSafeFetcher, isSpecialUse };
+export { CIMD_REASONS, FetchRefused, FetchTimeout, FetchUnavailable, createSafeFetcher, isSpecialUse, isTransientFetchError };
 export type { CimdReason, Fetcher, HttpResponse, SafeFetcherOptions };
 
 export const CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -73,6 +87,10 @@ export interface CimdSettingsInput {
   max_cache_ttl?: number;
   /** Seconds between fetch attempts for one client_id after a failure, in [0, 86400]. */
   min_fetch_interval?: number;
+  /** Bound on cached documents and on remembered failures (each; oldest evicted first). */
+  max_entries?: number;
+  /** Read limit in bytes for a document's `jwks_uri` key set. */
+  max_jwks_bytes?: number;
   clock_skew?: number;
   max_assertion_lifetime?: number;
   /** Development only: localhost/loopback hosts and http for them. */
@@ -94,6 +112,8 @@ export interface CimdSettings {
   readonly min_cache_ttl: number;
   readonly max_cache_ttl: number;
   readonly min_fetch_interval: number;
+  readonly max_entries: number;
+  readonly max_jwks_bytes: number;
   readonly clock_skew: number;
   readonly max_assertion_lifetime: number;
   readonly allow_loopback: boolean;
@@ -112,6 +132,8 @@ const DEFAULTS: Omit<CimdSettings, "issuer"> = {
   min_cache_ttl: 300,
   max_cache_ttl: 86400,
   min_fetch_interval: 10,
+  max_entries: 10000,
+  max_jwks_bytes: 16384,
   clock_skew: 30,
   max_assertion_lifetime: 300,
   allow_loopback: false,
@@ -168,7 +190,7 @@ export function cimdSettings(input: CimdSettingsInput | CimdSettings): CimdSetti
   for (const name of ["allow_query", "allow_loopback"] as const) {
     if (typeof s[name] !== "boolean") throw new ConfigError("verifier_invalid", `${name} must be a boolean`);
   }
-  for (const name of ["max_document_bytes", "min_cache_ttl", "max_cache_ttl", "max_assertion_lifetime"] as const) {
+  for (const name of ["max_document_bytes", "min_cache_ttl", "max_cache_ttl", "max_assertion_lifetime", "max_entries", "max_jwks_bytes"] as const) {
     if (!(Number.isInteger(s[name]) && s[name] >= 1)) throw new ConfigError("verifier_invalid", `${name} must be an integer of at least 1`);
   }
   if (s.min_cache_ttl > s.max_cache_ttl) throw new ConfigError("verifier_invalid", "min_cache_ttl must not exceed max_cache_ttl");
@@ -195,9 +217,26 @@ function isLoopback(host: string): boolean {
   return ip !== null && ip.loopback;
 }
 
-/** Section 3 step 5: localhost names and special-use IP literals (loopback only with allow_loopback). */
+/**
+ * Section 3 step 5: a host whose last label is all digits or starts with `0x` must be a canonical
+ * dotted-decimal IPv4 address; URL parsers read `127.1`, `2130706433`, `0x7f.1` or `0177.0.0.1`
+ * as other addresses.
+ */
+function nonCanonicalNumericHost(host: string): boolean {
+  if (host.includes(":")) return false; // IPv6 literal
+  const last = host.slice(host.lastIndexOf(".") + 1);
+  if (!(/^[0-9]+$/.test(last) || last.startsWith("0x"))) return false;
+  const ip = parseIp(host);
+  return ip === null || ip.v6;
+}
+
+/**
+ * Section 3 step 5: localhost names, special-use IP literals (loopback only with allow_loopback) and
+ * non-canonical numeric hosts.
+ */
 function hostRefused(host: string, allowLoopback: boolean): boolean {
   const h = host.toLowerCase();
+  if (nonCanonicalNumericHost(h)) return true;
   if (allowLoopback && isLoopback(h)) return false;
   if (isLoopbackName(h)) return true;
   return parseIp(h) !== null && isSpecialUse(h);
@@ -243,7 +282,9 @@ export function checkClientId(url: string, settingsIn: CimdSettingsInput | CimdS
   }
   if (hash >= 0) throw refuse(invalid, "client_id must not have a fragment");
   if (m[5] !== undefined && !settings.allow_query) throw refuse(invalid, "client_id must not have a query");
-  if (hostRefused(host, settings.allow_loopback)) throw refuse(invalid, "client_id host is localhost or a special-use address");
+  if (hostRefused(host, settings.allow_loopback)) {
+    throw refuse(invalid, "client_id host is localhost, a special-use address or a non-canonical IPv4 spelling");
+  }
   if (settings.allowed_hosts !== null && !settings.allowed_hosts.some((p) => hostAllowed(host, p))) {
     throw refuse("client_host_not_allowed", "this client_id host is not allowed here");
   }
@@ -320,6 +361,7 @@ const URL_HOST = /^[a-z]+:\/\/(\[[^\]]*\]|[^/:?#]*)/i;
 export function validateDocument(clientId: string, body: Uint8Array | string, settingsIn: CimdSettingsInput | CimdSettings): ClientMetadata {
   const settings = cimdSettings(settingsIn);
   const invalid = "client_metadata_invalid";
+  if (typeof body !== "string" && !(body instanceof Uint8Array)) throw refuse(invalid, "the document body must be a string or bytes");
   const raw = typeof body === "string" ? utf8.encode(body) : body;
   if (raw.length > settings.max_document_bytes) throw refuse(invalid, `the document is larger than ${settings.max_document_bytes} bytes`); // 1
   let doc: Record<string, unknown>;
@@ -354,7 +396,9 @@ export function validateDocument(clientId: string, body: Uint8Array | string, se
       throw refuse(invalid, "jwks_uri must be an https URL");
     }
     const host = unbracket(URL_HOST.exec(jwksUri)?.[1] ?? "");
-    if (hostRefused(host, settings.allow_loopback)) throw refuse(invalid, "jwks_uri host is localhost or a special-use address");
+    if (hostRefused(host, settings.allow_loopback)) {
+      throw refuse(invalid, "jwks_uri host is localhost, a special-use address or a non-canonical IPv4 spelling");
+    }
     if (settings.allowed_hosts !== null && !settings.allowed_hosts.some((p) => hostAllowed(host, p))) {
       throw refuse(invalid, "jwks_uri host is not allowed here");
     }
@@ -426,7 +470,25 @@ export function matchesRedirectUri(registered: ClientMetadata | readonly string[
   return loose !== undefined && list.some((r) => withoutLoopbackPort(r) === loose);
 }
 
-const DIRECTIVE = /^\s*([A-Za-z0-9!#$%&'*+.^_`|~-]+)\s*(?:=\s*("[^"]*"|[^,\s]*))?\s*$/;
+const TOKEN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+const NO_SPACE = /^[^\s"]*$/;
+const QUOTED = /^"[^"]*"$/;
+
+/** One Cache-Control directive as [lower-case name, value or undefined], or null if malformed. Linear time. */
+function directive(text: string): [string, string | undefined] | null {
+  const eq = text.indexOf("=");
+  const name = (eq < 0 ? text : text.slice(0, eq)).trim();
+  if (!TOKEN.test(name)) return null;
+  if (eq < 0) return [name.toLowerCase(), undefined];
+  let value = text.slice(eq + 1).trim();
+  if (value.startsWith('"')) {
+    if (!QUOTED.test(value) || value.length < 2) return null;
+    value = value.slice(1, -1);
+  } else if (!NO_SPACE.test(value)) {
+    return null;
+  }
+  return [name.toLowerCase(), value];
+}
 
 /**
  * Seconds a valid document may be cached (design-cimd.md section 7): `no-store`, `no-cache`,
@@ -446,23 +508,18 @@ export function cacheTtl(
     for (const [k, v] of Object.entries(headers as Record<string, string | readonly string[] | undefined>)) {
       if (k.toLowerCase() !== "cache-control" || v === undefined) continue;
       if (typeof v === "string") values.push(v);
-      else values.push(...v);
+      else if (Array.isArray(v)) values.push(...v.filter((x): x is string => typeof x === "string"));
     }
   }
   const lo = settings.min_cache_ttl;
   const hi = settings.max_cache_ttl;
   let maxAge: number | undefined;
-  for (const directive of values.join(",").split(",")) {
-    const m = DIRECTIVE.exec(directive);
-    if (m === null) continue;
-    const name = m[1]!.toLowerCase();
+  for (const part of values.join(",").split(",")) {
+    const d = directive(part);
+    if (d === null) continue;
+    const [name, value] = d;
     if (name === "no-store" || name === "no-cache" || name === "private") return lo;
-    if (name === "max-age" && maxAge === undefined) {
-      let value = m[2] ?? "";
-      if (value.startsWith('"')) value = value.slice(1);
-      if (value.endsWith('"')) value = value.slice(0, -1);
-      if (/^[0-9]+$/.test(value)) maxAge = Number(value);
-    }
+    if (name === "max-age" && maxAge === undefined && value !== undefined && /^[0-9]+$/.test(value)) maxAge = Number(value);
   }
   if (!maxAge) return lo;
   return Math.max(lo, Math.min(hi, maxAge));

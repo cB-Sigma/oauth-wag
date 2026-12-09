@@ -116,7 +116,8 @@ def test_client_assertion_vector(case: dict[str, Any], mode: str) -> None:
             outcome = exc
         exp = step["expect"]
         if exp["ok"]:
-            assert outcome == exp["client_id"], f"refused: {outcome}"
+            assert not isinstance(outcome, WagError), f"refused: {outcome}"
+            assert (outcome.client_id, outcome.authenticated) == (exp["client_id"], exp["authenticated"])
         else:
             assert isinstance(outcome, WagError), "accepted, expected " + exp["reason"]
             assert (outcome.reason, outcome.error) == (exp["reason"], exp["error"])

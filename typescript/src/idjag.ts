@@ -59,9 +59,9 @@ export interface IdJagPolicy {
   /** Restrict which users, as in WAG. */
   subjects?: readonly string[];
   subject_prefix?: string;
-  /** `{claim: allowed strings}`. `email`/`email_verified` need `trust_email`, `aud_sub` needs `trust_aud_sub`. */
+  /** `{claim: non-empty allowed strings}`. `email` needs `trust_email`, `aud_sub` needs `trust_aud_sub`; never `email_verified`. */
   claims?: Readonly<Record<string, readonly string[]>>;
-  /** Allowed scopes; granted scopes are intersected with it. Absent = no restriction. */
+  /** Allowed scopes (non-empty); granted scopes are intersected with it. Absent = no restriction. */
   scopes?: readonly string[];
   /** Granted when the grant has no `scope` claim (within `scopes`). */
   default_scope?: string;
@@ -84,7 +84,7 @@ export interface IdJagRegistration {
   multi_tenant?: boolean;
   aud_tenants?: readonly string[];
   max_lifetime?: number;
-  /** Only when true are `email`/`email_verified` returned (and usable in policy claims). */
+  /** Only when true are `email`/`email_verified` returned (and `email` usable in policy claims). */
   trust_email?: boolean;
   /** Only when true is `aud_sub` returned (and usable in policy claims). */
   trust_aud_sub?: boolean;
@@ -112,7 +112,6 @@ const KNOWN_REG = new Set([
   "id", "issuer", "policy", "jwks", "jwks_uri", "discovery", "algorithms", "tenant", "multi_tenant",
   "aud_tenants", "max_lifetime", "trust_email", "trust_aud_sub",
 ]);
-const EMAIL_CLAIMS = new Set(["email", "email_verified"]);
 
 function validatedPolicy(p: unknown, id: string, trustEmail: boolean, trustAudSub: boolean): IdJagPolicy {
   if (!isObj(p)) throw new ConfigError("policy_invalid", `registration ${id}: policy must be an object`);
@@ -124,7 +123,7 @@ function validatedPolicy(p: unknown, id: string, trustEmail: boolean, trustAudSu
   for (const name of ["clients", "subjects", "scopes"] as const) {
     if (p[name] !== undefined) out[name] = Object.freeze(strList(p[name], `policy ${name}`));
   }
-  for (const name of ["clients", "subjects"] as const) {
+  for (const name of ["clients", "subjects", "scopes"] as const) {
     if (out[name] !== undefined && out[name]!.length === 0) {
       throw new ConfigError("policy_invalid", `policy ${name} must not be empty (omit it instead)`);
     }
@@ -139,13 +138,18 @@ function validatedPolicy(p: unknown, id: string, trustEmail: boolean, trustAudSu
     if (!isObj(p.claims)) throw new ConfigError("policy_invalid", "policy claims must map claim names to lists of strings");
     const claims: Record<string, readonly string[]> = Object.create(null);
     for (const [k, v] of Object.entries(p.claims)) {
-      if (EMAIL_CLAIMS.has(k) && !trustEmail) {
-        throw new ConfigError("policy_invalid", `registration ${id}: policy claims may name ${k} only with trust_email`);
+      if (k === "email_verified") {
+        throw new ConfigError("policy_invalid", `registration ${id}: policy claims cannot name email_verified (a boolean; values match strings only)`);
+      }
+      if (k === "email" && !trustEmail) {
+        throw new ConfigError("policy_invalid", `registration ${id}: policy claims may name email only with trust_email`);
       }
       if (k === "aud_sub" && !trustAudSub) {
         throw new ConfigError("policy_invalid", `registration ${id}: policy claims may name aud_sub only with trust_aud_sub`);
       }
-      claims[k] = Object.freeze(strList(v, `policy claims[${k}]`));
+      const list = strList(v, `policy claims[${k}]`);
+      if (list.length === 0) throw new ConfigError("policy_invalid", `registration ${id}: policy claims[${k}] must not be empty`);
+      claims[k] = Object.freeze(list);
     }
     out.claims = Object.freeze(claims);
   }

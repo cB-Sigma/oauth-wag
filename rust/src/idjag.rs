@@ -77,10 +77,12 @@ pub struct IdJagPolicy {
     pub subjects: Option<Vec<String>>,
     /// `sub` must start with this.
     pub subject_prefix: Option<String>,
-    /// `{claim: allowed strings}`, as in WAG. `email`/`email_verified` need `trust_email`,
-    /// `aud_sub` needs `trust_aud_sub`.
+    /// `{claim: allowed strings}`, as in WAG; no list may be empty. `email` needs
+    /// `trust_email`, `aud_sub` needs `trust_aud_sub`; `email_verified` (a boolean) can never
+    /// be named.
     pub claims: Option<BTreeMap<String, Vec<String>>>,
-    /// Allowed scopes; granted scopes are intersected with it. `None` = no restriction.
+    /// Allowed scopes (not empty); granted scopes are intersected with it. `None` = no
+    /// restriction.
     pub scopes: Option<Vec<String>>,
     /// Granted when the grant has no `scope` claim (must be within `scopes`).
     pub default_scope: Option<String>,
@@ -193,6 +195,20 @@ impl IdJagPolicy {
         }
         if self.subjects.as_ref().is_some_and(Vec::is_empty) {
             return Err("policy subjects must not be empty (omit it instead)".into());
+        }
+        if self.scopes.as_ref().is_some_and(Vec::is_empty) {
+            return Err("policy scopes must not be empty (omit it instead)".into());
+        }
+        if let Some(c) = &self.claims {
+            if c.contains_key("email_verified") {
+                return Err(
+                    "policy claims cannot name email_verified (claim values match strings only)"
+                        .into(),
+                );
+            }
+            if let Some((k, _)) = c.iter().find(|(_, v)| v.is_empty()) {
+                return Err(format!("policy claims[{k}] must not be empty"));
+            }
         }
         if let (Some(d), Some(scopes)) = (&self.default_scope, &self.scopes) {
             if split(Some(d)).iter().any(|s| !scopes.contains(s)) {
@@ -480,7 +496,6 @@ impl IdJagRegistration {
         }
         for (claim, trusted, flag) in [
             ("email", self.trust_email, "trust_email"),
-            ("email_verified", self.trust_email, "trust_email"),
             ("aud_sub", self.trust_aud_sub, "trust_aud_sub"),
         ] {
             if !trusted

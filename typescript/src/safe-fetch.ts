@@ -14,6 +14,49 @@ export class FetchRefused extends Error {
   }
 }
 
+/**
+ * A transient network failure: connection refused or reset, a temporary DNS failure. Injected
+ * fetchers throw this (or {@link FetchTimeout}) for failures worth retrying; any other error is
+ * treated as terminal (design-cimd.md section 5).
+ */
+export class FetchUnavailable extends Error {
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = "FetchUnavailable";
+    this.code = code;
+  }
+}
+
+/** Error codes of transient failures: refused/reset connections, temporary DNS failures, timeouts. */
+const TRANSIENT_CODES = new Set([
+  "ECONNREFUSED", "ECONNRESET", "EPIPE", "ECONNABORTED", "EAI_AGAIN", "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
+]);
+
+function codeOf(e: unknown): string | undefined {
+  if (typeof e !== "object" || e === null) return undefined;
+  const code = (e as { code?: unknown }).code;
+  if (typeof code === "string") return code;
+  const cause = (e as { cause?: unknown }).cause;
+  if (typeof cause === "object" && cause !== null && typeof (cause as { code?: unknown }).code === "string") return (cause as { code: string }).code;
+  return undefined;
+}
+
+/**
+ * Is a fetcher's rejection transient (design-cimd.md section 5)? Only {@link FetchUnavailable},
+ * timeouts (`TimeoutError`) and errors whose code is a refused/reset connection, a temporary DNS
+ * failure or a timeout. {@link FetchRefused} and anything unclassifiable are terminal.
+ */
+export function isTransientFetchError(e: unknown): boolean {
+  if (typeof e !== "object" || e === null) return false;
+  const name = (e as { name?: unknown }).name;
+  if (e instanceof FetchRefused || name === "FetchRefused") return false;
+  if (e instanceof FetchUnavailable || name === "FetchUnavailable" || name === "TimeoutError") return true;
+  const code = codeOf(e);
+  return code !== undefined && TRANSIENT_CODES.has(code);
+}
+
 /** The fetch passed its overall deadline (a transient failure). */
 export class FetchTimeout extends Error {
   constructor(message = "fetch deadline exceeded") {
@@ -203,12 +246,13 @@ function loadNode(): Promise<{ http: NodeHttp; https: NodeHttp; dns: NodeDns }> 
  * special-use (loopback only with `allowLoopback`; then a `localhost` name must resolve only to
  * loopback addresses), and lets Node connect only to the checked addresses: no second resolution,
  * no proxy, no connection reuse. TLS SNI and certificate verification use the host name. Sends
- * `Accept: application/json`, no cookies or credentials, follows no redirects (the 3xx status is
+ * `Accept: application/json` and `Accept-Encoding: identity`, no cookies or credentials, follows no redirects (the 3xx status is
  * returned), reads at most `maxBytes`, and destroys the socket when `timeout` passes, whatever
  * stage the exchange is in.
  *
- * Rejects with {@link FetchRefused} for terminal refusals (including malformed HTTP) and with
- * other errors for network failures and the deadline.
+ * Rejects with {@link FetchRefused} for terminal failures (special-use addresses, size, malformed
+ * HTTP, TLS certificate errors, anything unclassifiable), {@link FetchUnavailable} for refused or
+ * reset connections and temporary DNS failures, and {@link FetchTimeout} at the deadline.
  *
  * @throws Error when called outside Node (Deno, Bun and edge runtimes need their own fetcher).
  */
@@ -237,7 +281,7 @@ interface Resolved {
 }
 
 function checkAddresses(host: string, addrs: readonly string[], allowLoopback: boolean): void {
-  if (addrs.length === 0) throw new Error(`${host} did not resolve`);
+  if (addrs.length === 0) throw new FetchRefused(`${host} did not resolve`);
   for (const a of addrs) {
     const ip = typeof a === "string" ? parseIp(a) : null;
     if (ip === null) throw new FetchRefused("the resolver returned something that is not an IP address");
@@ -296,7 +340,7 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
         },
       ).catch((e: unknown) => {
         const err = e instanceof Error ? e : new Error(String(e));
-        if (err instanceof FetchRefused) refusal = err;
+        refusal = isTransientFetchError(err) ? undefined : err instanceof FetchRefused ? err : new FetchRefused(`resolving the host failed (${codeOf(err) ?? err.name})`);
         cb(err);
       });
     };
@@ -307,7 +351,8 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
       hostname: host,
       port,
       path: `${u.pathname}${u.search}`,
-      headers: { accept: "application/json", "user-agent": "oauth-wag" },
+      // identity: compressed bodies are never requested or decoded, so maxBytes counts network bytes.
+      headers: { accept: "application/json", "accept-encoding": "identity", "user-agent": "oauth-wag" },
       agent: false,
       lookup,
     };
@@ -348,7 +393,7 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
           }
           finish(undefined, { status, body, headers });
         });
-        r.on("close", () => finish(new Error("connection closed before the body ended")));
+        r.on("close", () => finish(new FetchUnavailable("connection closed before the body ended", "ECONNRESET")));
       });
     } catch (e) {
       finish(e instanceof Error ? new FetchRefused(e.message) : new FetchRefused("invalid request"));
@@ -359,10 +404,18 @@ async function safeFetch(url: string, o: Resolved): Promise<HttpResponse> {
   });
 }
 
-/** Refusals from the lookup stay terminal; malformed HTTP is terminal; everything else is transient. */
+/**
+ * Refusals from the lookup stay terminal; refused/reset connections and temporary DNS failures are
+ * {@link FetchUnavailable}; everything else (malformed HTTP, TLS certificate failures, unknown
+ * errors) is a terminal {@link FetchRefused} (design-cimd.md section 5).
+ */
 function classify(e: Error & { code?: string }, refusal: FetchRefused | undefined): Error {
   if (refusal !== undefined) return refusal;
-  if (e instanceof FetchRefused) return e;
-  if (typeof e.code === "string" && e.code.startsWith("HPE_")) return new FetchRefused(`malformed HTTP response (${e.code})`);
-  return e;
+  if (e instanceof FetchRefused || e instanceof FetchUnavailable || e instanceof FetchTimeout) return e;
+  const code = codeOf(e);
+  if (isTransientFetchError(e)) return new FetchUnavailable(`network failure (${code ?? e.name})`, code);
+  if (code !== undefined && code.startsWith("HPE_")) return new FetchRefused(`malformed HTTP response (${code})`);
+  const refused = new FetchRefused(`fetch failed (${code ?? e.name}): ${String(e.message).slice(0, 200)}`);
+  (refused as FetchRefused & { code?: string }).code = code;
+  return refused;
 }

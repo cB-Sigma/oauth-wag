@@ -51,6 +51,14 @@ test("consume re-checks the time first", async () => {
   await v.consume(g, { now: NOW + 60 + 29 });
 });
 
+test("consume re-checks expiry even with singleUse: false", async () => {
+  const store = { insertIfAbsent: async () => { throw new Error("must not be called"); } };
+  const { v, tok } = await setup({}, { singleUse: false, replayStore: store });
+  const g = await v.check(await tok({ ttl: 60 }), { clientId: CLIENT, now: NOW });
+  await rejectsWith(v.consume(g, { now: NOW + 60 + 30 }), "expired");
+  await v.consume(g, { now: NOW + 60 + 29 });
+});
+
 test("singleUse: false never touches the store", async () => {
   const store = { insertIfAbsent: async () => { throw new Error("must not be called"); } };
   const { v, tok } = await setup({}, { singleUse: false, replayStore: store });

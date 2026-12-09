@@ -17,7 +17,7 @@ include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
 [features]
 default = []
 ## HTTPS key fetching with reqwest (rustls).
-reqwest = ["dep:reqwest"]
+reqwest = ["dep:reqwest", "dep:tokio"]
 ## Redis replay store.
 redis = ["dep:redis"]
 
@@ -27,6 +27,8 @@ serde_json = "1.0.140"
 async-lock = "3.4"
 reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls"] }
 redis = { version = "1", optional = true, default-features = false, features = ["tokio-comp", "aio"] }
+# Already a dependency of reqwest; used for its bounded blocking pool (DNS lookups).
+tokio = { version = "1", optional = true, default-features = false, features = ["rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

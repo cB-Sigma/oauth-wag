@@ -11,7 +11,10 @@ authenticates the client with the document's keys::
     resolver = Resolver(settings)
     clients = ClientAuthenticator(settings)
     metadata = resolver.resolve(form["client_id"])
-    client_id = clients.authenticate(form, metadata)   # then hand it to an ID-JAG verifier
+    result = clients.authenticate(form, metadata)
+    # Only an authenticated client goes to an ID-JAG verifier: a public ("none")
+    # client presenting an ID-JAG must get client_auth_required.
+    grant = idjag_verifier.verify(assertion, client_id=result.client_id if result.authenticated else None)
 
 Failures are :class:`~oauth_wag.WagError` with the reason table
 :data:`~oauth_wag.CIMD_REASONS` (``invalid_client``; ``client_metadata_unavailable``
@@ -58,6 +61,7 @@ from .replay import AsyncReplayStore, ReplayStore, netstring_digest
 __all__ = [
     "CLIENT_ASSERTION_TYPE",
     "CimdSettings",
+    "ClientAuthentication",
     "ClientAuthenticator",
     "ClientMetadata",
     "FetchRefused",
@@ -109,6 +113,7 @@ class CimdSettings:
     max_cache_ttl: int = 86400
     min_fetch_interval: float = 10
     max_entries: int = 10000
+    max_jwks_bytes: int = 16384
     clock_skew: int = 30
     max_assertion_lifetime: int = 300
     allow_loopback: bool = False
@@ -120,6 +125,7 @@ class CimdSettings:
             "min_cache_ttl",
             "max_cache_ttl",
             "max_entries",
+            "max_jwks_bytes",
             "clock_skew",
             "max_assertion_lifetime",
         ):
@@ -164,12 +170,20 @@ class CimdSettings:
         for name in ("allow_query", "allow_loopback"):
             if not isinstance(getattr(self, name), bool):
                 raise ConfigError("verifier_invalid", f"{name} must be a boolean")
-        for name in ("max_document_bytes", "min_cache_ttl", "max_cache_ttl", "max_entries", "max_assertion_lifetime"):
+        for name in (
+            "max_document_bytes",
+            "min_cache_ttl",
+            "max_cache_ttl",
+            "max_entries",
+            "max_jwks_bytes",
+            "max_assertion_lifetime",
+        ):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
-        if self.max_document_bytes > MAX_DOCUMENT_BYTES:
-            raise ConfigError("verifier_invalid", f"max_document_bytes must not exceed {MAX_DOCUMENT_BYTES}")
+        for name in ("max_document_bytes", "max_jwks_bytes"):
+            if getattr(self, name) > MAX_DOCUMENT_BYTES:
+                raise ConfigError("verifier_invalid", f"{name} must not exceed {MAX_DOCUMENT_BYTES} bytes")
         mfi = self.min_fetch_interval
         if isinstance(mfi, bool) or not isinstance(mfi, (int, float)) or not (0 <= mfi <= 86400):
             raise ConfigError("verifier_invalid", "min_fetch_interval must be a number of seconds in [0, 86400]")
@@ -277,9 +291,27 @@ def _is_loopback(host: str) -> bool:
     return addr is not None and addr.is_loopback
 
 
+def _non_canonical_ipv4(host: str) -> bool:
+    """A host whose last label is all digits or starts with ``0x`` but is not canonical dotted-decimal IPv4.
+
+    URL parsers read ``127.1``, ``2130706433``, ``0x7f.1`` or ``0177.0.0.1`` as other addresses.
+    """
+    last = host.rsplit(".", 1)[-1]
+    if not ((last.isascii() and last.isdigit()) or last.startswith("0x")):
+        return False
+    parts = host.split(".")
+    return len(parts) != 4 or not all(
+        p.isascii() and p.isdigit() and len(p) <= 3 and (p == "0" or not p.startswith("0")) and int(p) <= 255
+        for p in parts
+    )
+
+
 def _host_refused(host: str, allow_loopback: bool) -> bool:
-    """Section 3 step 5: localhost names and special-use IP literals (loopback only with allow_loopback)."""
+    """Section 3 step 5: localhost names, special-use IP literals (loopback only with allow_loopback)
+    and numeric hosts that are not canonical dotted-decimal IPv4."""
     host = host.lower()
+    if _non_canonical_ipv4(host):
+        return True
     if allow_loopback and _is_loopback(host):
         return False
     if _is_loopback_name(host):
@@ -326,7 +358,7 @@ def check_client_id(url: str, settings: CimdSettings) -> None:
     if m.group("query") is not None and not settings.allow_query:
         raise _refuse(invalid, "client_id must not have a query")
     if _host_refused(host, settings.allow_loopback):
-        raise _refuse(invalid, "client_id host is localhost or a special-use address")
+        raise _refuse(invalid, "client_id host is localhost, a special-use address or a non-canonical IPv4 address")
     if settings.allowed_hosts is not None and not any(_host_allowed(host, p) for p in settings.allowed_hosts):
         raise _refuse("client_host_not_allowed", "this client_id host is not allowed here")
     if url in (settings.issuer, settings.token_endpoint) or url in settings.trusted_identifiers:
@@ -441,7 +473,7 @@ def validate_document(client_id: str, body: bytes | str, settings: CimdSettings)
             raise _refuse(invalid, "jwks_uri must be an https URL") from None
         host = (urlsplit(str(jwks_uri)).hostname or "").lower()
         if _host_refused(host, settings.allow_loopback):
-            raise _refuse(invalid, "jwks_uri host is localhost or a special-use address")
+            raise _refuse(invalid, "jwks_uri host is localhost, a special-use address or a non-canonical IPv4 address")
         if settings.allowed_hosts is not None and not any(_host_allowed(host, p) for p in settings.allowed_hosts):
             raise _refuse(invalid, "jwks_uri host is not allowed here")
 
@@ -515,29 +547,26 @@ def matches_redirect_uri(redirect_uris: ClientMetadata | Sequence[str], uri: str
     return loose is not None and any(_without_loopback_port(r) == loose for r in registered)
 
 
-_DIRECTIVE = re.compile(r'\s*([A-Za-z0-9!#$%&\'*+.^_`|~-]+)\s*(?:=\s*("[^"]*"|[^,\s]*))?\s*')
-
-
 def cache_ttl(headers: Mapping[str, str], settings: CimdSettings) -> int:
     """Seconds a valid document may be cached (design-cimd.md section 7).
 
     ``no-store``, ``no-cache``, ``private``, ``max-age=0`` or no ``Cache-Control``:
     ``min_cache_ttl``; ``max-age=N``: N clamped to the bounds. ``Expires`` is ignored.
     """
-    values = [v for k, v in headers.items() if k.lower() == "cache-control"]
+    values = [v for k, v in headers.items() if isinstance(k, str) and k.lower() == "cache-control"]
     lo, hi = settings.min_cache_ttl, settings.max_cache_ttl
     max_age: int | None = None
-    for directive in ",".join(values).split(","):
-        m = _DIRECTIVE.fullmatch(directive)
-        if m is None:
-            continue
-        name = m.group(1).lower()
+    for directive in ",".join(v for v in values if isinstance(v, str)).split(","):  # linear: no regex
+        name, eq, value = directive.partition("=")
+        name = name.strip(" \t").lower()
         if name in ("no-store", "no-cache", "private"):
             return lo
-        if name == "max-age" and max_age is None:
-            value = (m.group(2) or "").strip('"')
+        if name == "max-age" and eq and max_age is None:
+            value = value.strip(" \t")
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
             if value.isascii() and value.isdigit():
-                max_age = int(value)
+                max_age = int(value) if len(value) <= 12 else hi
     if not max_age:
         return lo
     return max(lo, min(hi, max_age))
@@ -562,6 +591,36 @@ def _one(form: Mapping[str, Any], name: str) -> str | None:
     if not isinstance(v, str):
         raise _refuse("client_assertion_invalid", f"parameter {name} must be a string")
     return v
+
+
+MAX_JWKS_KEYS = 16
+
+
+def _key_set_problem(jwks: Any) -> str | None:
+    """Section 8 step 5: at most 16 keys and no duplicate ``kid`` (None when the set is fine)."""
+    keys = jwks.get("keys") if isinstance(jwks, Mapping) else None
+    if not isinstance(keys, list):
+        return "the client's key set is not a JWK Set"
+    if len(keys) > MAX_JWKS_KEYS:
+        return f"the client's key set has more than {MAX_JWKS_KEYS} keys"
+    kids = [k["kid"] for k in keys if isinstance(k, Mapping) and isinstance(k.get("kid"), str)]
+    if len(set(kids)) != len(kids):
+        return "the client's key set has two keys with the same kid"
+    return None
+
+
+@dataclass(frozen=True)
+class ClientAuthentication:
+    """The result of client authentication (design-cimd.md section 8).
+
+    ``authenticated`` is true only when a credential was verified
+    (``private_key_jwt``), false for a public client (``none``). Pass ``client_id``
+    to an ID-JAG verifier **only when** ``authenticated`` is true; otherwise pass
+    None (a public client presenting an ID-JAG is ``client_auth_required``).
+    """
+
+    client_id: str
+    authenticated: bool
 
 
 @dataclass(frozen=True)
@@ -620,8 +679,14 @@ class _JwksUriKeys:
         return self._select(kid, alg) is None  # fresh, but the kid is unknown
 
     def _apply(self, outcome: HttpResponse | BaseException, now: float) -> WagError | None:
-        """Record one fetch attempt; returns its error, if any."""
+        """Record one fetch attempt; returns its error, if any (unexpected errors are terminal)."""
         self._attempted_at = now
+        try:
+            return self._apply_outcome(outcome, now)
+        except Exception as exc:
+            return self._terminal(f"the client's key set could not be processed ({type(exc).__name__})")
+
+    def _apply_outcome(self, outcome: HttpResponse | BaseException, now: float) -> WagError | None:
         if isinstance(outcome, BaseException):
             what = f"fetching the client's jwks_uri failed ({type(outcome).__name__})"
             if isinstance(outcome, FetchRefused):
@@ -631,12 +696,16 @@ class _JwksUriKeys:
             return self._transient(f"the client's jwks_uri returned HTTP {outcome.status}", now)
         if outcome.status != 200:
             return self._terminal(f"the client's jwks_uri returned HTTP {outcome.status}")
-        if len(outcome.body) > MAX_DOCUMENT_BYTES:
-            return self._terminal("the client's key set is too large")
+        if len(outcome.body) > self.settings.max_jwks_bytes:
+            return self._terminal(f"the client's key set is larger than {self.settings.max_jwks_bytes} bytes")
         try:
-            keys = parse_jwks(json.loads(outcome.body))
+            doc = json.loads(outcome.body)
+            keys = parse_jwks(doc)
         except ValueError:
             return self._terminal("the client's jwks_uri did not return a JWK Set")
+        problem = _key_set_problem(doc)
+        if problem is not None:
+            return self._terminal(problem)
         if not keys:
             return self._terminal("the client's key set has no usable key")
         self._keys, self._error = keys, None
@@ -739,7 +808,7 @@ class ClientAuthenticator:
             fetcher,
             async_fetcher,
             SafeFetcher(
-                max_bytes=MAX_DOCUMENT_BYTES, timeout=settings.fetch_timeout, allow_loopback=settings.allow_loopback
+                max_bytes=settings.max_jwks_bytes, timeout=settings.fetch_timeout, allow_loopback=settings.allow_loopback
             ),
         )
         self.replay_store = default_replay_store(replay_store)
@@ -749,17 +818,21 @@ class ClientAuthenticator:
         self._sources: OrderedDict[tuple[str, str], _JwksUriKeys] = OrderedDict()
         self._lock = threading.Lock()
 
-    def authenticate(self, form: Mapping[str, Any], metadata: ClientMetadata, *, now: float | None = None) -> str:
-        """Authenticate a token request's client; returns the authenticated ``client_id``.
+    def authenticate(
+        self, form: Mapping[str, Any], metadata: ClientMetadata, *, now: float | None = None
+    ) -> ClientAuthentication:
+        """Authenticate a token request's client.
 
         ``form`` holds the decoded form parameters (``client_id``, ``client_assertion_type``,
         ``client_assertion``, ``client_secret``) and ``authorization`` (true when an
-        Authorization header was sent). Raises :class:`~oauth_wag.WagError`.
+        Authorization header was sent). Returns a :class:`ClientAuthentication`:
+        ``authenticated`` is false for a public (``none``) client, whose ``client_id``
+        must not be handed to an ID-JAG verifier. Raises :class:`~oauth_wag.WagError`.
         """
         t = self.clock() if now is None else now
         pending = self._before_keys(form, metadata)
         if pending is None:
-            return metadata.client_id
+            return ClientAuthentication(metadata.client_id, False)
         parsed, alg, kid, source = pending
         try:
             keys = source.keys_for(kid, alg, t, self.fetcher)
@@ -770,16 +843,16 @@ class ClientAuthenticator:
             insert_replay(self.replay_store, key, ttl, "client_assertion_replay")
         except JoseError as exc:
             raise _refuse(exc.reason, exc.detail) from None
-        return metadata.client_id
+        return ClientAuthentication(metadata.client_id, True)
 
     async def aauthenticate(
         self, form: Mapping[str, Any], metadata: ClientMetadata, *, now: float | None = None
-    ) -> str:
+    ) -> ClientAuthentication:
         """Async :meth:`authenticate`."""
         t = self.clock() if now is None else now
         pending = self._before_keys(form, metadata)
         if pending is None:
-            return metadata.client_id
+            return ClientAuthentication(metadata.client_id, False)
         parsed, alg, kid, source = pending
         try:
             keys = await source.akeys_for(kid, alg, t, self.async_fetcher)
@@ -790,7 +863,7 @@ class ClientAuthenticator:
             await ainsert_replay(self.replay_store, key, ttl, "client_assertion_replay")
         except JoseError as exc:
             raise _refuse(exc.reason, exc.detail) from None
-        return metadata.client_id
+        return ClientAuthentication(metadata.client_id, True)
 
     # ------------------------------------------------------------------ steps
 
@@ -802,7 +875,14 @@ class ClientAuthenticator:
 
     def _source(self, metadata: ClientMetadata) -> KeySource | _JwksUriKeys:
         if metadata.jwks_uri is None:
-            return KeySource(_ClientKeys(metadata.client_id, metadata.jwks or {"keys": []}, None), 1, 1)
+            jwks = metadata.jwks or {"keys": []}
+            problem = _key_set_problem(jwks)
+            if problem is not None:
+                raise _refuse("client_assertion_invalid", problem)
+            try:
+                return KeySource(_ClientKeys(metadata.client_id, jwks, None), 1, 1)
+            except ValueError:
+                raise _refuse("client_assertion_invalid", "the client's jwks is not a JWK Set") from None
         k = (metadata.client_id, metadata.jwks_uri)
         with self._lock:
             src = self._sources.get(k)
@@ -899,10 +979,11 @@ def authenticate_client(
     fetcher: Fetcher | None = None,
     replay_store: ReplayStore | AsyncReplayStore | None = None,
     now: float | None = None,
-) -> str:
+) -> ClientAuthentication:
     """One-off :meth:`ClientAuthenticator.authenticate` (no ``jwks_uri`` caching across calls).
 
     Pass a shared ``replay_store``: without one, assertions are not single use across calls.
+    Hand ``client_id`` to an ID-JAG verifier only when ``authenticated`` is true.
     """
     return ClientAuthenticator(settings, fetcher=fetcher, replay_store=replay_store).authenticate(
         form, metadata, now=now
@@ -917,7 +998,7 @@ async def aauthenticate_client(
     async_fetcher: AsyncFetcher | None = None,
     replay_store: ReplayStore | AsyncReplayStore | None = None,
     now: float | None = None,
-) -> str:
+) -> ClientAuthentication:
     """Async :func:`authenticate_client`."""
     auth = ClientAuthenticator(settings, async_fetcher=async_fetcher, replay_store=replay_store)
     return await auth.aauthenticate(form, metadata, now=now)
@@ -1340,7 +1421,7 @@ class Resolver:
                 outcome: HttpResponse | BaseException = self.fetcher(client_id)
             except Exception as exc:
                 outcome = exc
-            metadata = self._settle(client_id, outcome, stale, t)
+            metadata = self._settle(client_id, outcome, stale, t, self._done(t, now))
             return metadata
         except BaseException as exc:
             error = exc
@@ -1364,13 +1445,17 @@ class Resolver:
                 outcome: HttpResponse | BaseException = await self.async_fetcher(client_id)
             except Exception as exc:
                 outcome = exc
-            metadata = self._settle(client_id, outcome, stale, t)
+            metadata = self._settle(client_id, outcome, stale, t, self._done(t, now))
             return metadata
         except BaseException as exc:
             error = exc
             raise
         finally:
             self._end(client_id, flight, metadata, error)
+
+    def _done(self, started: float, now: float | None) -> float:
+        """When the fetch completed: the clock now (or ``started`` when the caller passed ``now``)."""
+        return started if now is not None else max(started, self.clock())
 
     def invalidate(self, client_id: str) -> None:
         """Forget a cached document (and any recorded fetch failure)."""
@@ -1414,7 +1499,25 @@ class Resolver:
                 self._failures.popitem(last=False)
 
     def _settle(
-        self, client_id: str, outcome: HttpResponse | BaseException, stale: _Entry | None, now: float
+        self, client_id: str, outcome: HttpResponse | BaseException, stale: _Entry | None, now: float, done: float
+    ) -> ClientMetadata:
+        """Turn a fetch outcome into metadata or a WagError, recording failures.
+
+        ``now`` is when the fetch started, ``done`` when it completed: ``min_fetch_interval``
+        runs from ``done`` (section 5). Unexpected errors (a fetcher returning something odd) are
+        recorded as terminal failures too, so the rate limit still applies.
+        """
+        try:
+            return self._settle_outcome(client_id, outcome, stale, now, done)
+        except WagError:
+            raise
+        except Exception as exc:
+            detail = f"the fetched document could not be processed ({type(exc).__name__})"
+            self._fail(client_id, done, "client_metadata_invalid", detail, transient=False)
+            raise _refuse("client_metadata_invalid", detail) from None
+
+    def _settle_outcome(
+        self, client_id: str, outcome: HttpResponse | BaseException, stale: _Entry | None, now: float, done: float
     ) -> ClientMetadata:
         invalid = "client_metadata_invalid"
         if isinstance(outcome, BaseException) and not _is_transient(outcome):
@@ -1426,7 +1529,7 @@ class Resolver:
                 detail = f"TLS with the client's server failed ({type(outcome).__name__})"
             else:
                 detail = f"fetching the document failed ({type(outcome).__name__})"
-            self._fail(client_id, now, invalid, detail, transient=False)
+            self._fail(client_id, done, invalid, detail, transient=False)
             raise _refuse(invalid, detail)
         transient: str | None = None
         if isinstance(outcome, BaseException):
@@ -1434,19 +1537,20 @@ class Resolver:
         elif outcome.status >= 500:
             transient = f"the client's server returned HTTP {outcome.status}"
         if transient is not None:
-            self._fail(client_id, now, "client_metadata_unavailable", transient, transient=True)
+            self._fail(client_id, done, "client_metadata_unavailable", transient, transient=True)
             if stale is not None and now < stale.fetched_at + self.settings.max_cache_ttl:
                 return stale.metadata
             raise _refuse("client_metadata_unavailable", transient)
-        assert isinstance(outcome, HttpResponse)
+        if not isinstance(outcome, HttpResponse):
+            raise TypeError("the fetcher did not return an HttpResponse")
         if outcome.status != 200:
             detail = f"fetching the document returned HTTP {outcome.status}"
-            self._fail(client_id, now, invalid, detail, transient=False)
+            self._fail(client_id, done, invalid, detail, transient=False)
             raise _refuse(invalid, detail)
         try:
             metadata = validate_document(client_id, outcome.body, self.settings)
         except WagError as exc:
-            self._fail(client_id, now, exc.reason, exc.detail, transient=False)
+            self._fail(client_id, done, exc.reason, exc.detail, transient=False)
             raise
         entry = _Entry(metadata, now, now + cache_ttl(outcome.headers, self.settings))
         with self._lock:
