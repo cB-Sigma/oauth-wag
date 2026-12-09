@@ -656,3 +656,31 @@ test("jwks_uri: an unknown kid refetches (rate-limited) and a fetch is shared", 
   await rejectsWith(auth.authenticate(await unknown(T0 + 31), metadata, { now: T0 + 31 }), "client_assertion_invalid");
   assert.equal(calls, 2);
 });
+
+test("key-set limits apply to the exact keys member the parser reads", async () => {
+  const k = await SigningKey.generate("ES256", "a");
+  const seventeen = Array.from({ length: 17 }, (_, i) => ({ ...k.publicJwk(), kid: `k${i}` }));
+  const dup = [{ ...k.publicJwk(), kid: "a" }, { ...k.publicJwk(), kid: "a" }];
+  for (const body of [{ keys: seventeen, KEYS: [] }, { KEYS: [], keys: seventeen }, { keys: dup, Keys: [] }]) {
+    const { auth, metadata, form } = await clientSetup(script({ status: 200, body: JSON.stringify(body) }));
+    await rejectsWith(auth.authenticate(await form(T0), metadata, { now: T0 }), "client_assertion_invalid");
+  }
+});
+
+test("jwks_uri: after a terminal failure the keys can be refetched once the rate limit passes", async () => {
+  const other = await SigningKey.generate("ES256", "k2");
+  const queue = [];
+  const { auth, metadata, form, jwks } = await clientSetup(async () => queue.shift());
+  const long = () => ({ ...jwks(), headers: { "cache-control": "max-age=86400" } });
+  queue.push(long(), { status: 404, body: "" }, long());
+  await auth.authenticate(await form(T0), metadata, { now: T0 });
+  const unknown = {
+    client_assertion_type: CLIENT_ASSERTION_TYPE,
+    client_assertion: await encodeCompact({ alg: "ES256", kid: "k2" }, { iss: CLIENT, sub: CLIENT, aud: "https://as.example.com", exp: T0 + 100, jti: "u" }, other),
+  };
+  await rejectsWith(auth.authenticate(unknown, metadata, { now: T0 + 40 }), "client_assertion_invalid"); // refetch: 404, keys dropped
+  await rejectsWith(auth.authenticate(await form(T0 + 41), metadata, { now: T0 + 41 }), "client_assertion_invalid"); // revoked, rate-limited
+  assert.equal(queue.length, 1);
+  assert.deepEqual({ ...(await auth.authenticate(await form(T0 + 70), metadata, { now: T0 + 70 })) }, { client_id: CLIENT, authenticated: true });
+  assert.equal(queue.length, 0);
+});

@@ -21,8 +21,11 @@
 //!     Arc::new(MemoryReplayStore::default()),
 //! )?;
 //! let metadata = resolver.resolve(form.client_id.unwrap_or(""), None).await?;
-//! let client_id = clients.authenticate(&form, &metadata, None).await?; // then an ID-JAG verifier
-//! # let _ = client_id; Ok(()) }
+//! let client = clients.authenticate(&form, &metadata, None).await?;
+//! // Only an authenticated (private_key_jwt) client goes to an ID-JAG verifier: a public
+//! // (`none`) client gets `None`, so an ID-JAG it presents is client_auth_required.
+//! let idjag_client: Option<&str> = client.idjag_client_id();
+//! # let _ = idjag_client; Ok(()) }
 //! ```
 //!
 //! Failures are [`WagError`]s mapped with the CIMD reason table ([`Profile::Cimd`]):
@@ -1188,8 +1191,12 @@ impl ClientKeys {
             }
         }
         let s = lock(&self.state);
-        let unavailable =
-            |m: String| refuse(Reason::KeysUnavailable, format!("client keys unavailable: {m}"));
+        let unavailable = |m: String| {
+            refuse(
+                Reason::KeysUnavailable,
+                format!("client keys unavailable: {m}"),
+            )
+        };
         let keys = match (&s.keys, &s.failure) {
             (None, Some(KeyFailure::Terminal(m))) => {
                 return Err(refuse(
@@ -1215,7 +1222,11 @@ impl ClientKeys {
     }
 }
 
-fn select_keys(keys: &[PublicKey], kid: Option<&str>, alg: &str) -> Result<Vec<PublicKey>, WagError> {
+fn select_keys(
+    keys: &[PublicKey],
+    kid: Option<&str>,
+    alg: &str,
+) -> Result<Vec<PublicKey>, WagError> {
     match KeySource::select(keys, kid, alg) {
         Some(c) if !c.is_empty() => Ok(c),
         _ => Err(refuse(
@@ -1602,7 +1613,6 @@ impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
         self.order.insert(self.seq, k.clone());
         self.map.insert(k, (self.seq, v));
     }
-
 }
 
 struct Entry {
@@ -1653,8 +1663,7 @@ impl Drop for FlightTicket<'_> {
     fn drop(&mut self) {
         let mut c = lock(self.cache);
         // Counted under the cache lock, where every clone is made: the map's and this one.
-        if c
-            .flights
+        if c.flights
             .get(self.client_id)
             .is_some_and(|f| Arc::ptr_eq(f, &self.flight) && Arc::strong_count(f) <= 2)
         {
@@ -1780,12 +1789,11 @@ impl Resolver {
             Lookup::Fetch(stale) => stale,
         };
         let started = std::time::Instant::now();
-        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| {
-            self.fetcher.fetch(client_id)
-        })) {
-            Ok(fut) => CatchUnwind(fut).await,
-            Err(e) => Err(e),
-        };
+        let outcome =
+            match std::panic::catch_unwind(AssertUnwindSafe(|| self.fetcher.fetch(client_id))) {
+                Ok(fut) => CatchUnwind(fut).await,
+                Err(e) => Err(e),
+            };
         // `now` is the caller's clock; the failure completed this much later.
         let done = now + started.elapsed().as_secs_f64();
         let settled = outcome.and_then(|o| {
@@ -1836,10 +1844,9 @@ impl Resolver {
                 return terminal(format!("the document cannot be fetched: {m}"))
             }
             Err(FetchError::Transient(m)) => Err(format!("fetching the document failed: {m}")),
-            Ok(r) if (500..=599).contains(&r.status) => Err(format!(
-                "the client's server returned HTTP {}",
-                r.status
-            )),
+            Ok(r) if (500..=599).contains(&r.status) => {
+                Err(format!("the client's server returned HTTP {}", r.status))
+            }
             Ok(r) => Ok(r),
         };
         let resp = match resp {
@@ -2255,5 +2262,78 @@ mod safe {
                 })
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Never;
+    impl MetadataFetcher for Never {
+        fn fetch<'a>(
+            &'a self,
+            _url: &'a str,
+        ) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    struct Panics;
+    impl MetadataFetcher for Panics {
+        fn fetch<'a>(
+            &'a self,
+            _url: &'a str,
+        ) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+            Box::pin(async { panic!("fetcher bug") })
+        }
+    }
+
+    const CLIENT: &str = "https://app.example.com/c";
+
+    fn flights(r: &Resolver) -> usize {
+        lock(&r.cache).flights.len()
+    }
+
+    #[test]
+    fn a_cancelled_caller_frees_its_flight() {
+        let r =
+            Resolver::new(CimdSettings::new("https://as.example.com"), Arc::new(Never)).unwrap();
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut a = Box::pin(r.resolve(CLIENT, Some(0.0)));
+        let mut b = Box::pin(r.resolve(CLIENT, Some(0.0)));
+        assert!(a.as_mut().poll(&mut cx).is_pending());
+        assert!(b.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(flights(&r), 1);
+        drop(a);
+        assert_eq!(flights(&r), 1); // b still waits
+        drop(b);
+        assert_eq!(flights(&r), 0);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_fetch_frees_its_flight_and_is_recorded() {
+        let r = Resolver::new(
+            CimdSettings::new("https://as.example.com"),
+            Arc::new(Panics),
+        )
+        .unwrap();
+        let e = r.resolve(CLIENT, Some(0.0)).await.unwrap_err();
+        assert_eq!(e.reason, Reason::ClientMetadataInvalid);
+        assert_eq!(flights(&r), 0);
+        assert!(lock(&r.cache).failures.get(CLIENT).is_some());
+    }
+
+    #[test]
+    fn bounded_evicts_oldest() {
+        let mut b = Bounded::new(2);
+        b.insert("a".to_string(), 1);
+        b.insert("b".to_string(), 2);
+        b.insert("a".to_string(), 3); // replaced: now the newest
+        b.insert("c".to_string(), 4);
+        assert_eq!(b.get("b"), None);
+        assert_eq!((b.get("a"), b.get("c")), (Some(&3), Some(&4)));
+        assert_eq!(b.remove("a"), Some(3));
+        assert_eq!((b.map.len(), b.order.len()), (1, 1));
     }
 }

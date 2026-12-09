@@ -183,7 +183,11 @@ impl KeySource {
         }
     }
 
-    pub(crate) fn select(keys: &[PublicKey], kid: Option<&str>, alg: &str) -> Option<Vec<PublicKey>> {
+    pub(crate) fn select(
+        keys: &[PublicKey],
+        kid: Option<&str>,
+        alg: &str,
+    ) -> Option<Vec<PublicKey>> {
         match kid {
             None => {
                 let fit: Vec<_> = keys.iter().filter(|k| k.fits(alg)).cloned().collect();

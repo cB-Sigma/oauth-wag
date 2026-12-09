@@ -100,11 +100,12 @@ async fn never_caches_errors_but_rate_limits_refetches() {
     let e = r.resolve(CLIENT, Some(5.0)).await.unwrap_err();
     assert_eq!(e.reason, Reason::ClientMetadataInvalid);
     assert_eq!(f.calls(), 1);
-    let e = r.resolve(CLIENT, Some(10.0)).await.unwrap_err();
+    // min_fetch_interval counts from when the failure completed (just after 0.0)
+    let e = r.resolve(CLIENT, Some(10.5)).await.unwrap_err();
     assert_eq!(e.reason, Reason::ClientIdMismatch);
     assert_eq!(f.calls(), 2);
     assert_eq!(
-        r.resolve(CLIENT, Some(20.0)).await.unwrap().client_id,
+        r.resolve(CLIENT, Some(21.0)).await.unwrap().client_id,
         CLIENT
     );
     assert_eq!(f.calls(), 3);
@@ -446,11 +447,128 @@ mod safe {
     }
 
     #[tokio::test]
-    async fn fetcher_dns_failure_is_transient() {
+    async fn fetcher_dns_failures_temporary_or_terminal() {
+        // NXDOMAIN-like: terminal
         let (f, _) = fetcher(&[], false);
         match f.get_document(CLIENT).await {
-            Err(FetchError::Transient(_)) => {}
+            Err(FetchError::Refused(_)) => {}
             other => panic!("{other:?}"),
+        }
+        // a temporary failure: transient
+        for err in [
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"),
+            std::io::Error::other(
+                "failed to lookup address information: Temporary failure in name resolution",
+            ),
+        ] {
+            let msg = err.to_string();
+            let kind = err.kind();
+            let lookup: DnsLookup =
+                Arc::new(move |_: &str| Err(std::io::Error::new(kind, msg.clone())));
+            let f = SafeFetcher::with_resolver(
+                5120,
+                Duration::from_secs(2),
+                false,
+                SafeResolver::with_lookup(false, lookup),
+            )
+            .unwrap();
+            match f.get_document(CLIENT).await {
+                Err(FetchError::Transient(_)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_refused_is_transient() {
+        // a port nothing listens on
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let r = loopback()
+            .get_document(&format!("http://localhost:{port}/c"))
+            .await;
+        assert!(matches!(r, Err(FetchError::Transient(_))), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn tls_failure_is_terminal() {
+        // A plain-HTTP server spoken to over https: the TLS handshake fails.
+        let (port, _) = serve(response("200 OK", "", b"{}"), Duration::ZERO);
+        let r = loopback()
+            .get_document(&format!("https://localhost:{port}/c"))
+            .await;
+        assert!(matches!(r, Err(FetchError::Refused(_))), "{r:?}");
+    }
+
+    #[tokio::test]
+    async fn identity_encoding_only() {
+        // gzip is never requested nor decoded: the cap counts bytes on the wire.
+        let (port, seen) = serve(
+            response("200 OK", "Content-Encoding: gzip\r\n", &[0u8; 6000]),
+            Duration::ZERO,
+        );
+        let r = loopback()
+            .get_document(&format!("http://localhost:{port}/c"))
+            .await;
+        assert!(matches!(r, Err(FetchError::Refused(_))), "{r:?}");
+        let req = seen.lock().unwrap().to_ascii_lowercase();
+        assert!(req.contains("accept-encoding: identity"), "{req}");
+        let (port, _) = serve(
+            response("200 OK", "Content-Encoding: gzip\r\n", &[0x1f, 0x8b, 8, 0]),
+            Duration::ZERO,
+        );
+        let r = loopback()
+            .get_document(&format!("http://localhost:{port}/c"))
+            .await
+            .unwrap();
+        assert_eq!(r.body, vec![0x1f, 0x8b, 8, 0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_dns_lookups_are_bounded() {
+        fn threads() -> Option<usize> {
+            let s = std::fs::read_to_string("/proc/self/status").ok()?;
+            s.lines()
+                .find(|l| l.starts_with("Threads:"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()
+        }
+        let lookup: DnsLookup = Arc::new(|_: &str| {
+            std::thread::sleep(Duration::from_millis(1500));
+            Ok(vec!["93.184.215.14".parse().unwrap()])
+        });
+        let f = Arc::new(
+            SafeFetcher::with_resolver(
+                5120,
+                Duration::from_millis(200),
+                false,
+                SafeResolver::with_lookup(false, lookup),
+            )
+            .unwrap(),
+        );
+        let before = threads();
+        let start = Instant::now();
+        let tasks: Vec<_> = (0..200)
+            .map(|i| {
+                let f = f.clone();
+                tokio::spawn(
+                    async move { f.get_document(&format!("https://h{i}.example.com/c")).await },
+                )
+            })
+            .collect();
+        for t in tasks {
+            let r = t.await.unwrap();
+            assert!(matches!(r, Err(FetchError::Transient(_))), "{r:?}");
+        }
+        // every fetch kept its deadline
+        assert!(start.elapsed() < Duration::from_secs(3));
+        if let (Some(b), Some(a)) = (before, threads()) {
+            assert!(a <= b + 40, "threads {b} -> {a}");
         }
     }
 
@@ -577,5 +695,404 @@ mod safe {
             .get_document(&format!("http://localhost:{port}/c"))
             .await;
         assert!(matches!(r, Err(FetchError::Refused(_))), "{r:?}");
+    }
+}
+
+// --------------------------------------------------------------------------- robustness (Q6)
+
+#[test]
+fn hostile_cache_control_never_panics() {
+    let s = settings();
+    let long = "\"".repeat(200_000);
+    let many = "max-age=\",".repeat(20_000);
+    for v in [
+        "max-age=\"",
+        "max-age=\"\"",
+        "max-age=\"1",
+        "\"",
+        "=",
+        "max-age=",
+        long.as_str(),
+        many.as_str(),
+    ] {
+        let start = std::time::Instant::now();
+        assert_eq!(
+            cache_ttl([("Cache-Control", v)], &s),
+            s.min_cache_ttl,
+            "{v:.20}"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+    assert_eq!(cache_ttl([("Cache-Control", "max-age=\"600\"")], &s), 600);
+}
+
+#[tokio::test]
+async fn resolver_with_hostile_cache_control() {
+    let f = Script::new(vec![ok(Some("max-age=\""))]);
+    let r = resolver(&f);
+    r.resolve(CLIENT, Some(1000.0)).await.unwrap();
+    r.resolve(CLIENT, Some(1001.0)).await.unwrap();
+    assert_eq!(f.calls(), 1);
+}
+
+/// Panics, either while making the future or while it runs.
+struct Panics {
+    calls: AtomicUsize,
+    in_future: bool,
+}
+
+impl MetadataFetcher for Panics {
+    fn fetch<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if !self.in_future {
+            panic!("fetcher bug");
+        }
+        Box::pin(async { panic!("fetcher bug") })
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_fetch_is_a_rate_limited_failure() {
+    for in_future in [false, true] {
+        let f = Arc::new(Panics {
+            calls: AtomicUsize::new(0),
+            in_future,
+        });
+        let r = Arc::new(Resolver::new(settings(), f.clone()).unwrap());
+        for t in [0.0, 1.0, 5.0] {
+            let r = r.clone();
+            let out = tokio::spawn(async move { r.resolve(CLIENT, Some(t)).await })
+                .await
+                .expect("resolve must not panic");
+            assert_eq!(out.unwrap_err().reason, Reason::ClientMetadataInvalid);
+        }
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+        let _ = r.resolve(CLIENT, Some(11.0)).await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+/// Fails every fetch (terminal), counting per client_id.
+struct AlwaysGone(Mutex<Vec<String>>);
+
+impl MetadataFetcher for AlwaysGone {
+    fn fetch<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+        self.0.lock().unwrap().push(url.to_string());
+        Box::pin(async { status(404) })
+    }
+}
+
+#[tokio::test]
+async fn failures_are_bounded_and_evicted_oldest_first() {
+    let mut s = settings();
+    s.max_entries = 3;
+    let f = Arc::new(AlwaysGone(Mutex::new(Vec::new())));
+    let r = Resolver::new(s, f.clone()).unwrap();
+    let id = |i: usize| format!("https://app{i}.example.com/c");
+    for i in 0..4 {
+        r.resolve(&id(i), Some(0.0)).await.unwrap_err();
+    }
+    assert_eq!(f.0.lock().unwrap().len(), 4);
+    // 1..3 are still rate limited (no fetch); 0, the oldest, was evicted
+    for i in 1..4 {
+        r.resolve(&id(i), Some(1.0)).await.unwrap_err();
+    }
+    assert_eq!(f.0.lock().unwrap().len(), 4);
+    r.resolve(&id(0), Some(1.0)).await.unwrap_err();
+    assert_eq!(f.0.lock().unwrap().len(), 5);
+}
+
+/// Serves a valid document for any client_id, counting fetches.
+struct AnyDoc(AtomicUsize);
+
+impl MetadataFetcher for AnyDoc {
+    fn fetch<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            Ok(MetadataResponse {
+                status: 200,
+                headers: vec![],
+                body: doc(url),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn documents_are_bounded_and_evicted_oldest_first() {
+    let mut s = settings();
+    s.max_entries = 2;
+    let f = Arc::new(AnyDoc(AtomicUsize::new(0)));
+    let r = Resolver::new(s, f.clone()).unwrap();
+    let id = |i: usize| format!("https://app{i}.example.com/c");
+    for i in 0..3 {
+        r.resolve(&id(i), Some(0.0)).await.unwrap();
+    }
+    r.resolve(&id(1), Some(1.0)).await.unwrap();
+    r.resolve(&id(2), Some(1.0)).await.unwrap();
+    assert_eq!(f.0.load(Ordering::SeqCst), 3);
+    r.resolve(&id(0), Some(1.0)).await.unwrap();
+    assert_eq!(f.0.load(Ordering::SeqCst), 4);
+}
+
+/// Takes real time to fail.
+struct SlowFail;
+
+impl MetadataFetcher for SlowFail {
+    fn fetch<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+        Box::pin(async {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            status(404)
+        })
+    }
+}
+
+#[tokio::test]
+async fn min_fetch_interval_counts_from_completion() {
+    let r = Resolver::new(settings(), Arc::new(SlowFail)).unwrap();
+    r.resolve(CLIENT, Some(0.0)).await.unwrap_err();
+    // the failure completed at ~0.4: at 10.2 it is still rate limited
+    let start = std::time::Instant::now();
+    r.resolve(CLIENT, Some(10.2)).await.unwrap_err();
+    assert!(start.elapsed() < std::time::Duration::from_millis(200));
+    let start = std::time::Instant::now();
+    r.resolve(CLIENT, Some(10.5)).await.unwrap_err();
+    assert!(start.elapsed() >= std::time::Duration::from_millis(400));
+}
+
+// --------------------------------------------------------------------------- client keys (R7)
+
+mod client_keys {
+    use super::*;
+    use serde_json::Value;
+
+    fn spec_case(id: &str) -> Value {
+        let p = format!("{}/../spec/vectors/cimd.json", env!("CARGO_MANIFEST_DIR"));
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        v["client_assertion"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+            .clone()
+    }
+
+    /// Accepts every jti, so one vector assertion can be presented repeatedly.
+    struct Fresh;
+    impl ReplayStore for Fresh {
+        fn insert_if_absent<'a>(
+            &'a self,
+            _k: &'a str,
+            _t: u64,
+        ) -> BoxFuture<'a, Result<bool, String>> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    struct Keys {
+        outcomes: Vec<Result<MetadataResponse, FetchError>>,
+        calls: AtomicUsize,
+    }
+
+    impl MetadataFetcher for Keys {
+        fn fetch<'a>(
+            &'a self,
+            _url: &'a str,
+        ) -> BoxFuture<'a, Result<MetadataResponse, FetchError>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            let out = self.outcomes[n.min(self.outcomes.len()) - 1].clone();
+            Box::pin(async move { out })
+        }
+    }
+
+    fn json(v: &Value, cache: &str) -> Result<MetadataResponse, FetchError> {
+        Ok(MetadataResponse {
+            status: 200,
+            headers: vec![("cache-control".into(), cache.into())],
+            body: serde_json::to_vec(v).unwrap(),
+        })
+    }
+
+    /// Runs the ca-jwks-uri assertion at `t0 + offset` for each offset; key set TTL 20 s,
+    /// max_cache_ttl 60 s, refetch interval 30 s.
+    async fn run(
+        then: Result<MetadataResponse, FetchError>,
+        offsets: &[f64],
+    ) -> (Vec<Result<ClientAuthResult, WagError>>, usize) {
+        let case = spec_case("ca-jwks-uri");
+        let set = case["http"]["https://app.example.com/oauth/jwks.json"][0]["json"].clone();
+        let mut s = CimdSettings::from_json(&case["settings"]).unwrap();
+        s.min_cache_ttl = 1;
+        s.max_cache_ttl = 60;
+        let keys = Arc::new(Keys {
+            outcomes: vec![json(&set, "max-age=20"), then],
+            calls: AtomicUsize::new(0),
+        });
+        let auth = ClientAuthenticator::new(s, keys.clone(), Arc::new(Fresh)).unwrap();
+        let metadata = ClientMetadata::from_json(&case["metadata"]).unwrap();
+        let step = &case["steps"][0];
+        let f = &step["form"];
+        let form = ClientAuthForm {
+            client_id: f["client_id"].as_str(),
+            client_assertion_type: f["client_assertion_type"].as_str(),
+            client_assertion: f["client_assertion"].as_str(),
+            ..Default::default()
+        };
+        let t0 = step["now"].as_f64().unwrap();
+        let mut out = Vec::new();
+        for o in offsets {
+            out.push(auth.authenticate(&form, &metadata, Some(t0 + o)).await);
+        }
+        (out, keys.calls.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn follows_cache_ttl() {
+        let (out, calls) = run(status(404), &[0.0, 10.0, 19.0]).await;
+        for r in out {
+            assert!(r.unwrap().authenticated);
+        }
+        assert_eq!(calls, 1);
+    }
+
+    #[tokio::test]
+    async fn terminal_failure_drops_keys_at_once() {
+        let dup = serde_json::json!({"keys": [
+            {"kty": "oct", "kid": "a", "k": "AAAA"}, {"kty": "oct", "kid": "a", "k": "AAAA"}
+        ]});
+        for then in [
+            status(404),
+            json(&serde_json::json!({"keys": []}), "max-age=20"),
+            json(&dup, "max-age=20"),
+            Ok(MetadataResponse {
+                status: 200,
+                headers: vec![],
+                body: vec![b' '; 16385],
+            }),
+            Err(FetchError::Refused("certificate".into())),
+        ] {
+            let (out, calls) = run(then, &[0.0, 31.0, 32.0]).await;
+            assert!(out[0].as_ref().unwrap().authenticated);
+            for r in &out[1..] {
+                let e = r.as_ref().unwrap_err();
+                assert_eq!(e.reason, Reason::ClientAssertionInvalid, "{e}");
+                assert_eq!(e.error(), "invalid_client");
+            }
+            assert_eq!(calls, 2);
+        }
+    }
+
+    fn form(case: &Value) -> ClientAuthForm<'_> {
+        let f = &case["steps"][0]["form"];
+        ClientAuthForm {
+            client_id: f["client_id"].as_str(),
+            client_assertion_type: f["client_assertion_type"].as_str(),
+            client_assertion: f["client_assertion"].as_str(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn revoked_keys_are_refetched_after_the_rate_limit() {
+        let case = spec_case("ca-jwks-uri");
+        let unknown = spec_case("ca-unknown-kid"); // same claims, kid "nope"
+        let set = case["http"]["https://app.example.com/oauth/jwks.json"][0]["json"].clone();
+        let keys = Arc::new(Keys {
+            outcomes: vec![
+                json(&set, "max-age=86400"),
+                status(404),
+                json(&set, "max-age=86400"),
+            ],
+            calls: AtomicUsize::new(0),
+        });
+        let s = CimdSettings::from_json(&case["settings"]).unwrap();
+        let auth = ClientAuthenticator::new(s, keys.clone(), Arc::new(Fresh)).unwrap();
+        let metadata = ClientMetadata::from_json(&case["metadata"]).unwrap();
+        let t0 = case["steps"][0]["now"].as_f64().unwrap();
+        let known = form(&case);
+        auth.authenticate(&known, &metadata, Some(t0))
+            .await
+            .unwrap();
+        // an unknown kid triggers a refetch, which fails terminally: keys dropped
+        let e = auth
+            .authenticate(&form(&unknown), &metadata, Some(t0 + 31.0))
+            .await
+            .unwrap_err();
+        assert_eq!(e.reason, Reason::ClientAssertionInvalid);
+        let e = auth
+            .authenticate(&known, &metadata, Some(t0 + 40.0))
+            .await
+            .unwrap_err();
+        assert_eq!(e.reason, Reason::ClientAssertionInvalid);
+        assert_eq!(keys.calls.load(Ordering::SeqCst), 2);
+        // once the rate limit passes the set is fetched again (not after max-age)
+        assert!(
+            auth.authenticate(&known, &metadata, Some(t0 + 61.0))
+                .await
+                .unwrap()
+                .authenticated
+        );
+        assert_eq!(keys.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn key_limits_apply_to_the_keys_member() {
+        // {"keys": [17 keys], "KEYS": []}: the member the parser reads is the one counted
+        let case = spec_case("ca-jwks-too-many");
+        let mut jwks = case["metadata"]["jwks"].clone();
+        assert!(jwks["keys"].as_array().unwrap().len() > 16);
+        jwks["KEYS"] = serde_json::json!([]);
+        let mut md = case["metadata"].clone();
+        md["jwks"] = jwks.clone();
+        let metadata = ClientMetadata::from_json(&md).unwrap();
+        let s = CimdSettings::from_json(&case["settings"]).unwrap();
+        let e = authenticate_client(
+            &form(&case),
+            &metadata,
+            &s,
+            &NoFetcher,
+            &Fresh,
+            case["steps"][0]["now"].as_f64(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.reason, Reason::ClientAssertionInvalid);
+        // the same set from a jwks_uri
+        let mut md = case["metadata"].clone();
+        md.as_object_mut().unwrap().remove("jwks");
+        md["jwks_uri"] = "https://app.example.com/oauth/jwks.json".into();
+        let metadata = ClientMetadata::from_json(&md).unwrap();
+        let keys = Keys {
+            outcomes: vec![json(&jwks, "max-age=600")],
+            calls: AtomicUsize::new(0),
+        };
+        let e = authenticate_client(
+            &form(&case),
+            &metadata,
+            &s,
+            &keys,
+            &Fresh,
+            case["steps"][0]["now"].as_f64(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.reason, Reason::ClientAssertionInvalid);
+    }
+
+    #[tokio::test]
+    async fn transient_failure_keeps_keys_until_max_cache_ttl() {
+        for then in [
+            status(503),
+            Err(FetchError::Transient("connection refused".into())),
+        ] {
+            let (out, calls) = run(then, &[0.0, 31.0, 59.0, 61.0]).await;
+            assert!(out[1].as_ref().unwrap().authenticated);
+            assert!(out[2].as_ref().unwrap().authenticated);
+            let e = out[3].as_ref().unwrap_err();
+            assert_eq!(e.reason, Reason::KeysUnavailable, "{e}");
+            assert_eq!(e.status_code(), 503);
+            assert_eq!(calls, 3);
+        }
     }
 }

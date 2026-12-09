@@ -688,6 +688,7 @@ class ClientKeySource {
 
   async keysFor(kid: string | undefined, alg: string, now: number, clocked: boolean): Promise<PublicKey[]> {
     const refresh = () => this.refresh(now, completion(this.clock, now, clocked));
+    if (this.inflight !== undefined) await this.inflight; // join a fetch in progress
     if (this.keys !== undefined && now < this.freshUntil) {
       const cands = selectKeys(this.keys, kid, alg);
       if (cands !== undefined || !this.mayAttempt(now)) return foundKeys(cands, kid);
