@@ -100,6 +100,34 @@ function signParams(alg: Alg): AlgorithmIdentifier | EcdsaParams | RsaPssParams 
   }
 }
 
+const CURVES: Record<string, { p: bigint; b: bigint }> = {
+  "P-256": {
+    p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
+    b: 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn,
+  },
+  "P-384": {
+    p: 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffffn,
+    b: 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn,
+  },
+};
+
+function toBig(bytes: Uint8Array): bigint {
+  let v = 0n;
+  for (const b of bytes) v = (v << 8n) | BigInt(b);
+  return v;
+}
+
+/** y^2 = x^3 - 3x + b (mod p), with 0 <= x, y < p. */
+function onCurve(crv: string, xb: Uint8Array, yb: Uint8Array): boolean {
+  const c = CURVES[crv];
+  if (!c) return false;
+  const x = toBig(xb);
+  const y = toBig(yb);
+  if (x >= c.p || y >= c.p) return false;
+  const mod = (v: bigint) => ((v % c.p) + c.p) % c.p;
+  return mod(y * y) === mod(x * x * x - 3n * x + c.b);
+}
+
 function bitLength(bytes: Uint8Array): number {
   let i = 0;
   while (i < bytes.length && bytes[i] === 0) i++;
@@ -163,8 +191,10 @@ export function jwkShape(jwk: unknown): PublicKey {
   if (kty === "EC") {
     const c = EC_CURVES[String(j.crv)];
     if (!c || !Object.hasOwn(EC_CURVES, String(j.crv))) throw new Error("unsupported curve");
-    need("x", c.size);
-    need("y", c.size);
+    const x = need("x", c.size);
+    const y = need("y", c.size);
+    // Not every WebCrypto (e.g. Deno) rejects off-curve points on import: check explicitly.
+    if (!onCurve(String(j.crv), x, y)) throw new Error("EC point is not on the curve");
     algs = [c.alg];
   } else if (kty === "OKP") {
     if (j.crv !== "Ed25519") throw new Error("unsupported OKP curve");
