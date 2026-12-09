@@ -103,7 +103,7 @@ and token endpoint must match, exactly and in full:
 
 ```
 url      = "https://" host [ ":" port ] path            ; jwks_uri may add [ query ]
-host     = label *( "." label ) / "[" 1*( HEXDIG / ":" / "." ) "]"
+host     = label *( "." label ) / "[" 1*( HEXDIG / ":" / "." ) "]"   ; IPv6 checked loosely
 label    = ALPHA-or-DIGIT [ *( ALPHA / DIGIT / "-" ) ALPHA-or-DIGIT ]
 port     = 1*5DIGIT                                     ; at most 65535
 path     = *( "/" *pchar )
@@ -134,7 +134,7 @@ order; then `issuer_ambiguous` across registrations.
 | `policy_invalid` | Wrong types (string instead of list, non-string claim values, `null` fields), empty `subjects` or `aud_tenants`, `nickname` in `claims`, `default_scope` outside `scopes`, empty tenant pin, non-positive `max_lifetime`, missing registration id. |
 | `policy_issuer_only` | Policy constrains nothing beyond the issuer. |
 | `issuer_ambiguous` | Duplicate registration id, or two registrations an assertion could both match: same issuer and either one unpinned, different tenant claim names, or the same value. |
-| `verifier_invalid` | Unknown, `null` or wrongly typed verifier settings (e.g. a non-boolean `require_resource`), `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1, a replay store without an insert operation. |
+| `verifier_invalid` | Unknown, `null` or wrongly typed verifier settings (integer settings accept integral numbers such as `30.0`) (e.g. a non-boolean `require_resource`), `clock_skew` outside 0–60, `max_lifetime` < 1, `key_cache_ttl` or `key_refetch_interval` < 1, a replay store without an insert operation. |
 
 Implementations may accept `http://localhost` (127.0.0.1, [::1]) as the
 authorization server's own issuer for local development; never for a
@@ -190,7 +190,8 @@ must produce the same reason code for the same input; the vectors enforce it.
    signatures are raw `r||s` of exactly 64 (ES256) or 96 (ES384) bytes;
    Ed25519 signatures with S ≥ L are invalid; RSA signatures are exactly the
    modulus length; PS256 uses a 32-byte salt. RSA moduli and exponents with
-   leading zero bytes are read as their numeric value.
+   leading zero bytes are read as their numeric value; an RSA exponent must be odd
+   and at least 3, and a JWK whose `kid`, `alg` or `use` is `null` is unusable.
 10. Required claims in order `sub`, `aud`, `exp`, `iat`, `jti`: absent →
     **claim_missing**; wrong type → **claim_invalid**. A claim present with
     value `null` is present and invalid. Types: `sub`, `jti` non-empty strings;

@@ -1123,6 +1123,16 @@ def build_revision_cases() -> None:
     case("rsa-key-leading-zero-modulus", "An RSA JWK whose n has a leading zero byte still verifies.",
          step(rsa_tok, ok()), registrations=[reg(jwks={"keys": [n_lead]}, algorithms=["RS256"])],
          tags=("keys", "accept"))
+    case("verifier-integral-float-settings", "30.0 and 30 are the same JSON number for integer settings.",
+         step(good, ok()), verifier_=verifier(clock_skew=30.0, max_lifetime=300.0), tags=("accept",))
+    k2_null_kid = dict(public_jwk(K2), kid=None)
+    rsa_even_e = dict(public_jwk(RS), kid="rsa-even-e", e=b64u(b"\x01\x00\x00"))
+    case("jwks-null-members-skipped", "A JWK with kid, alg or use null is unusable and skipped.",
+         step(tok(kid=None), ok()),
+         registrations=[reg(jwks={"keys": [k2_null_kid, {k: v for k, v in public_jwk(K1).items() if k != "kid"}]})],
+         tags=("keys", "accept"))
+    config_case("config-jwks-only-bad-rsa-exponent", "An RSA key with an even exponent is unusable.",
+                [reg(jwks={"keys": [rsa_even_e]}, algorithms=["RS256"])], "keys_missing")
     config_case("config-aud-tenants-empty", "An empty aud_tenants list is a mistake, not 'not configured'.",
                 [reg(aud_tenants=[])], "policy_invalid")
 
