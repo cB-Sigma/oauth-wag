@@ -1448,13 +1448,15 @@ async fn authenticate_with(
     if form.client_id.is_some_and(|f| f != cid) {
         return invalid("the client_id parameter does not match the assertion");
     }
-    // 7: a single string (draft-ietf-oauth-rfc7523bis)
-    let aud_ok = c
-        .get("aud")
-        .and_then(Value::as_str)
-        .is_some_and(|a| a == settings.issuer || settings.token_endpoint.as_deref() == Some(a));
-    if !aud_ok {
-        return invalid("aud must be a single string naming this authorization server");
+    // 7: the issuer as the sole value, a string or a one-element array
+    // (draft-ietf-oauth-rfc7523bis §4); the token endpoint is not accepted.
+    let aud = match c.get("aud") {
+        Some(Value::Array(a)) if a.len() == 1 => a[0].as_str(),
+        Some(v) => v.as_str(),
+        None => None,
+    };
+    if aud != Some(settings.issuer.as_str()) {
+        return invalid("aud must be this authorization server's issuer as its sole value");
     }
     // 8
     let number = |k: &str| c.get(k).map(num);

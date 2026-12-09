@@ -416,9 +416,14 @@ def client_assertion_cases() -> list[dict[str, Any]]:
     c("ca-ok", "A valid private_key_jwt assertion.", [(form(), ok())])
     c("ca-typ-jwt", "typ JWT is accepted for compatibility.", [(form(a(typ="JWT")), ok())])
     c("ca-typ-absent", "typ absent is accepted.", [(form(a(typ=None)), ok())])
-    c("ca-aud-token-endpoint", "aud the token endpoint (RFC 7523 §3).", [(form(a(cl(aud=g.TOKEN_ENDPOINT))), ok())])
-    c("ca-aud-array", "aud must be a single string (draft-ietf-oauth-rfc7523bis): an array is refused.",
-      [(form(a(cl(aud=[g.AS]))), bad("client_assertion_invalid"))])
+    c("ca-aud-token-endpoint", "aud the token endpoint is refused (draft-ietf-oauth-rfc7523bis §4).",
+      [(form(a(cl(aud=g.TOKEN_ENDPOINT))), bad("client_assertion_invalid"))])
+    c("ca-aud-array", "aud as a one-element array holding the issuer (draft-ietf-oauth-rfc7523bis).",
+      [(form(a(cl(aud=[g.AS]))), ok())])
+    c("ca-aud-array-two", "aud with the issuer and another value.",
+      [(form(a(cl(aud=[g.AS, "https://other.example"]))), bad("client_assertion_invalid"))])
+    c("ca-aud-array-token-endpoint", "A one-element array holding the token endpoint.",
+      [(form(a(cl(aud=[g.TOKEN_ENDPOINT]))), bad("client_assertion_invalid"))])
     c("ca-no-client-id-param", "The client_id form parameter is optional.", [(form(client_id=None), ok())])
     c("ca-no-iat", "iat is optional; exp within the lifetime bound.", [(form(a(cl(iat=None))), ok())])
     c("ca-jwks-uri", "Keys from the document's jwks_uri.", [(form(), ok())], metadata=meta_uri,

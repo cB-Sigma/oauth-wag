@@ -25,7 +25,7 @@ the draft's.
 | Field | Default | Meaning |
 |---|---|---|
 | `issuer` | required | This AS's issuer identifier (assertion `aud`, identifier confusion check). |
-| `token_endpoint` | none | Also accepted as client-assertion `aud` (RFC 7523 §3). |
+| `token_endpoint` | none | This AS's token endpoint: refused as a `client_id` (§10.1). Never accepted as a client-assertion `aud`. |
 | `trusted_identifiers` | `[]` | Other AS/RS identifiers this AS trusts; a `client_id` equal to one is refused (§10.1). |
 | `allowed_hosts` | none | If set, only these hosts: exact names, or `*.example.com` (any subdomain, not the apex). |
 | `allow_query` | false | Allow a query component (§3: SHOULD NOT). |
@@ -192,9 +192,10 @@ With `private_key_jwt` (RFC 7523 §2.2 and §3), in order, every failure
    fetch (then keys_unavailable).
 6. `iss` and `sub` both equal the `client_id`; a `client_id` form parameter, if
    sent, equals it too.
-7. `aud`: a single string equal to the `issuer`, or the `token_endpoint` if
-   configured. Arrays are refused (draft-ietf-oauth-rfc7523bis, against
-   audience injection).
+7. `aud`: the `issuer` as its sole value, a string or a one-element array
+   (draft-ietf-oauth-rfc7523bis §4: "MUST use the issuer identifier of the
+   authorization server as its sole value"; the token endpoint "MUST NOT be
+   used", which closes audience injection).
 8. `exp` required, `iat` and `nbf` optional, with the WAG clock rules and
    `max_assertion_lifetime` (when `iat` is absent, `exp - now` must be at most
    `max_assertion_lifetime + clock_skew`).

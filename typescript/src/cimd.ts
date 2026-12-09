@@ -906,9 +906,10 @@ export class ClientAuthenticator {
     if (c.iss !== cid || c.sub !== cid) throw refuse(invalid, "iss and sub must both be the client_id"); // 6
     const paramClient = one(form, "client_id");
     if (paramClient !== null && paramClient !== cid) throw refuse(invalid, "the client_id parameter does not match the assertion");
-    const aud = c.aud; // 7: a single string (draft-ietf-oauth-rfc7523bis)
-    if (typeof aud !== "string" || !(aud === this.settings.issuer || (this.settings.token_endpoint !== null && aud === this.settings.token_endpoint))) {
-      throw refuse(invalid, "aud must be a single string naming this authorization server");
+    // 7: the issuer as the sole value, a string or a one-element array (draft-ietf-oauth-rfc7523bis §4)
+    const aud = Array.isArray(c.aud) && c.aud.length === 1 ? c.aud[0] : c.aud;
+    if (typeof aud !== "string" || aud !== this.settings.issuer) {
+      throw refuse(invalid, "aud must be this authorization server's issuer as its sole value");
     }
     const exp = c.exp; // 8
     const iat = has(c, "iat") ? c.iat : undefined;
