@@ -9,12 +9,12 @@ import time
 import urllib.error
 import urllib.request
 import weakref
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
-from ._config import Registration, check_issuer_url
+from ._config import check_issuer_url
 from ._jose import JoseError, PublicKey, clip, parse_jwks
 
 MAX_DOCUMENT_BYTES = 1 << 20
@@ -23,8 +23,24 @@ FETCH_TIMEOUT = 5.0
 
 @dataclass(frozen=True)
 class HttpResponse:
+    """A fetched document. ``headers`` (lower-case names) matter only for CIMD caching."""
+
     status: int
     body: bytes
+    headers: Mapping[str, str] = field(default_factory=dict, compare=False)
+
+
+class KeyConfig(Protocol):
+    """What a :class:`KeySource` reads from a registration (WAG, ID-JAG or a CIMD client)."""
+
+    @property
+    def issuer(self) -> str: ...
+    @property
+    def jwks(self) -> Mapping[str, Any] | None: ...
+    @property
+    def jwks_uri(self) -> str | None: ...
+    @property
+    def discovery(self) -> str | None: ...
 
 
 Fetcher = Callable[[str], HttpResponse]
@@ -68,19 +84,27 @@ def default_fetcher(url: str) -> HttpResponse:
     if urlsplit(url).scheme != "https":
         raise ValueError("only https URLs are fetched")
     deadline = time.monotonic() + FETCH_TIMEOUT
+    return run_with_deadline(lambda: _fetch_blocking(url, deadline), FETCH_TIMEOUT, "key fetch")
+
+
+_T = TypeVar("_T")
+
+
+def run_with_deadline(work: Callable[[], _T], timeout: float, what: str) -> _T:
+    """Run blocking ``work`` (DNS included) in a daemon thread; TimeoutError after ``timeout`` seconds."""
     box: dict[str, Any] = {}
 
-    def work() -> None:
+    def run() -> None:
         try:
-            box["result"] = _fetch_blocking(url, deadline)
+            box["result"] = work()
         except BaseException as exc:
             box["error"] = exc
 
-    worker = threading.Thread(target=work, name="oauth-wag-fetch", daemon=True)
+    worker = threading.Thread(target=run, name="oauth-wag-fetch", daemon=True)
     worker.start()
-    worker.join(FETCH_TIMEOUT)
+    worker.join(timeout)
     if worker.is_alive():
-        raise TimeoutError("key fetch took longer than 5 s")
+        raise TimeoutError(f"{what} took longer than {timeout:g} s")
     if "error" in box:
         raise box["error"]
     return box["result"]  # type: ignore[no-any-return]
@@ -126,7 +150,7 @@ class KeySource:
     * if a refresh fails or is rate-limited, the last good keys keep being used.
     """
 
-    def __init__(self, reg: Registration, cache_ttl: float, refetch_interval: float) -> None:
+    def __init__(self, reg: KeyConfig, cache_ttl: float, refetch_interval: float) -> None:
         self.reg = reg
         self.cache_ttl = cache_ttl
         self.refetch_interval = refetch_interval

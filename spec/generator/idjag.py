@@ -351,7 +351,7 @@ def build_cases() -> None:
     case("lifetime", "Lifetime over 300 s.", step(tok(claims(iat=g.NOW - 10, exp=g.NOW + 291)),
                                                   fail("lifetime_exceeded")), tags=("time",))
     case("lifetime-registration", "A registration may allow longer grants.",
-         step(tok(claims(iat=g.NOW - 10, exp=g.NOW + 591)), ok()),
+         step(tok(claims(iat=g.NOW - 10, exp=g.NOW + 590)), ok()),
          registrations=[reg(max_lifetime=600)], tags=("time", "accept"))
     case("aud-tenant-unexpected", "aud_tenant when the registration lists none.",
          step(tok(claims(aud_tenant="ras-tenant-1")), fail("aud_tenant_invalid")), tags=("aud_tenant",))
@@ -390,6 +390,16 @@ def build_cases() -> None:
     case("scope-request-outside-policy", "Requested scope the policy does not allow: invalid_scope.",
          step(good, fail("scope_not_allowed"), scope="comments:write"),
          registrations=[reg(policy={"scopes": ["tickets:read"]})], tags=("scope",))
+    case("scope-request-without-grant-scope", "No scope claim and no default: a requested scope was never authorized.",
+         step(tok(claims(scope=None)), fail("scope_not_allowed"), scope="admin"), tags=("scope",))
+    case("scope-request-within-default", "No scope claim: a requested scope within default_scope.",
+         step(tok(claims(scope=None)), ok(scope="tickets:read"), scope="tickets:read"),
+         registrations=[reg(policy={"scopes": ["tickets:read", "files:read"], "default_scope": "tickets:read"})],
+         tags=("scope", "accept"))
+    case("scope-request-outside-default", "No scope claim: a requested scope outside default_scope.",
+         step(tok(claims(scope=None)), fail("scope_not_allowed"), scope="files:read"),
+         registrations=[reg(policy={"scopes": ["tickets:read", "files:read"], "default_scope": "tickets:read"})],
+         tags=("scope",))
     case("scope-policy-empty-intersection", "None of the grant's scopes is allowed: access_denied.",
          step(good, fail("scope_not_allowed", "access_denied")),
          registrations=[reg(policy={"scopes": ["files:read"]})], tags=("scope",))
@@ -409,6 +419,8 @@ def build_cases() -> None:
                 "policy_invalid")
     config_case("config-default-scope-outside", "default_scope must be within scopes.",
                 [reg(policy={"scopes": ["a"], "default_scope": "b"})], "policy_invalid")
+    config_case("config-tenant-single-tenant", "A tenant pin without multi_tenant.",
+                [reg(tenant="t-acme")], "policy_invalid")
     config_case("config-ambiguous", "Two unpinned registrations for one issuer.",
                 [reg(id="a"), reg(id="b")], "issuer_ambiguous")
     config_case("config-ambiguous-same-tenant", "Two registrations pinning the same tenant.",

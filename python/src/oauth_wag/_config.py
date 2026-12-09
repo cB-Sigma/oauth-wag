@@ -52,7 +52,7 @@ def check_issuer_url(
         raise ValueError(f"{what} must be an https URL without userinfo, query or fragment: {value[:80]!r}")
 
 
-def _str_list(value: Any, what: str) -> tuple[str, ...]:
+def str_list(value: Any, what: str) -> tuple[str, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set, frozenset)):
         raise ConfigError("policy_invalid", f"{what} must be a list of strings")
     if not all(isinstance(v, str) for v in value):
@@ -99,7 +99,7 @@ class Policy:
         out: dict[str, Any] = {}
         for name in ("subjects", "scopes", "resources"):
             v = getattr(self, name)
-            out[name] = None if v is None else _str_list(v, f"policy {name}")
+            out[name] = None if v is None else str_list(v, f"policy {name}")
         if out["subjects"] is not None and not out["subjects"]:
             raise ConfigError("policy_invalid", "policy subjects must not be empty (omit it instead)")
         for name in ("subject_prefix", "default_scope"):
@@ -117,7 +117,7 @@ class Policy:
                     raise ConfigError("policy_invalid", "policy claim names must be strings")
                 if k in UNAUTHORIZING_CLAIMS:
                     raise ConfigError("policy_invalid", f"policy cannot authorize on {k!r}")
-                claims[k] = _str_list(v, f"policy claims[{k!r}]")
+                claims[k] = str_list(v, f"policy claims[{k!r}]")
         out["claims"] = claims
         if self.default_scope:
             allowed = set(out["scopes"] or ())
@@ -266,30 +266,8 @@ class Registration:
             check_issuer_url(reg.issuer)
         except ValueError as exc:
             raise ConfigError("issuer_invalid", f"registration {rid}: {exc}") from None
-        # keys_missing
-        sources = [reg.jwks is not None, reg.jwks_uri is not None, reg.discovery is not None]
-        if sum(sources) != 1:
-            raise ConfigError("keys_missing", f"registration {rid}: set exactly one of jwks, jwks_uri, discovery")
-        if reg.jwks is not None:
-            try:
-                usable = parse_jwks(reg.jwks)
-            except ValueError as exc:
-                raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
-            if not usable:
-                raise ConfigError("keys_missing", f"registration {rid}: the JWK Set has no usable key")
-        if reg.jwks_uri is not None:
-            try:
-                check_issuer_url(reg.jwks_uri, "jwks_uri", allow_query=True)
-            except ValueError as exc:
-                raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
-        if reg.discovery not in (None, "openid", "oauth"):
-            raise ConfigError("keys_missing", f"registration {rid}: discovery must be 'openid' or 'oauth'")
-        # alg_forbidden
-        if isinstance(reg.algorithms, (str, bytes)) or not reg.algorithms:
-            raise ConfigError("alg_forbidden", f"registration {rid}: algorithms must be a non-empty list")
-        for alg in reg.algorithms:
-            if alg not in SUPPORTED_ALGS:
-                raise ConfigError("alg_forbidden", f"registration {rid}: algorithm {alg!r} is not allowed")
+        check_key_source(rid, reg.jwks, reg.jwks_uri, reg.discovery)  # keys_missing
+        check_algorithms(rid, reg.algorithms)  # alg_forbidden
         # policy_missing
         if reg.policy is None:
             raise ConfigError("policy_missing", f"registration {rid}: a policy is required")
@@ -304,7 +282,7 @@ class Registration:
         ):
             raise ConfigError("policy_invalid", f"registration {rid}: a tenant pin needs a claim and a non-empty value")
         if reg.aud_tenants is not None:
-            object.__setattr__(reg, "aud_tenants", _str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
+            object.__setattr__(reg, "aud_tenants", str_list(reg.aud_tenants, f"registration {rid}: aud_tenants"))
             if not reg.aud_tenants:
                 raise ConfigError("policy_invalid", f"registration {rid}: aud_tenants must not be empty (omit it)")
         if isinstance(reg.max_lifetime, float) and reg.max_lifetime.is_integer() and abs(reg.max_lifetime) < 9e15:
@@ -328,28 +306,55 @@ class Registration:
         return reg
 
 
+def check_key_source(rid: str, jwks: Any, jwks_uri: Any, discovery: Any) -> None:
+    """Exactly one usable key source (``keys_missing``). Shared by WAG and ID-JAG registrations."""
+    sources = [jwks is not None, jwks_uri is not None, discovery is not None]
+    if sum(sources) != 1:
+        raise ConfigError("keys_missing", f"registration {rid}: set exactly one of jwks, jwks_uri, discovery")
+    if jwks is not None:
+        try:
+            usable = parse_jwks(jwks)
+        except ValueError as exc:
+            raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
+        if not usable:
+            raise ConfigError("keys_missing", f"registration {rid}: the JWK Set has no usable key")
+    if jwks_uri is not None:
+        try:
+            check_issuer_url(jwks_uri, "jwks_uri", allow_query=True)
+        except ValueError as exc:
+            raise ConfigError("keys_missing", f"registration {rid}: {exc}") from None
+    if discovery not in (None, "openid", "oauth"):
+        raise ConfigError("keys_missing", f"registration {rid}: discovery must be 'openid' or 'oauth'")
+
+
+def check_algorithms(rid: str, algorithms: Any) -> None:
+    """A non-empty list of supported algorithms (``alg_forbidden``)."""
+    if isinstance(algorithms, (str, bytes)) or not algorithms:
+        raise ConfigError("alg_forbidden", f"registration {rid}: algorithms must be a non-empty list")
+    for alg in algorithms:
+        if alg not in SUPPORTED_ALGS:
+            raise ConfigError("alg_forbidden", f"registration {rid}: algorithm {alg!r} is not allowed")
+
+
 def check_unambiguous(registrations: Iterable[Registration]) -> None:
-    by_issuer: dict[str, list[Registration]] = {}
-    for r in registrations:
-        by_issuer.setdefault(r.issuer, []).append(r)
+    check_unambiguous_pins([(r.id, r.issuer, r.tenant) for r in registrations])
+
+
+def check_unambiguous_pins(entries: Sequence[tuple[str, str, TenantPin | None]]) -> None:
+    """``issuer_ambiguous``: duplicate ids, or two ``(id, issuer, pin)`` entries one grant could match."""
+    by_issuer: dict[str, list[tuple[str, TenantPin | None]]] = {}
     ids: set[str] = set()
-    for r in registrations:
-        if r.id in ids:
-            raise ConfigError("issuer_ambiguous", f"duplicate registration id {r.id!r}")
-        ids.add(r.id)
+    for rid, issuer, pin in entries:
+        if rid in ids:
+            raise ConfigError("issuer_ambiguous", f"duplicate registration id {rid!r}")
+        ids.add(rid)
+        by_issuer.setdefault(issuer, []).append((rid, pin))
     for issuer, regs in by_issuer.items():
-        if len(regs) < 2:
-            continue
-        for i, a in enumerate(regs):
-            for b in regs[i + 1 :]:
-                if (
-                    a.tenant is None
-                    or b.tenant is None
-                    or a.tenant.claim != b.tenant.claim
-                    or a.tenant.value == b.tenant.value
-                ):
+        for i, (a_id, a) in enumerate(regs):
+            for b_id, b in regs[i + 1 :]:
+                if a is None or b is None or a.claim != b.claim or a.value == b.value:
                     raise ConfigError(
                         "issuer_ambiguous",
-                        f"registrations {a.id!r} and {b.id!r} for {issuer} could match the same grant; "
+                        f"registrations {a_id!r} and {b_id!r} for {issuer} could match the same grant; "
                         "pin each to a distinct tenant claim value",
                     )

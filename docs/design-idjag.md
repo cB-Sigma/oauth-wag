@@ -66,7 +66,7 @@ The WAG verifier settings (design.md §3) with these differences:
 | `issuer` | IdP issuer identifier (URL grammar as WAG). |
 | `jwks` \| `jwks_uri` \| `discovery` | Exactly one key source. `discovery` is `oauth` (RFC 8414, the draft's SHOULD) or `openid`. |
 | `algorithms` | Default `["RS256", "ES256"]` (§3: RS256 mandatory, ES256 SHOULD). Same allowed set as WAG. |
-| `tenant` | Required when `multi_tenant` is true: the IdP tenant (`tenant` claim) this registration trusts. |
+| `tenant` | Required when `multi_tenant` is true: the IdP tenant (`tenant` claim) this registration trusts. Set without `multi_tenant` → `policy_invalid`. |
 | `multi_tenant` | Default false. True for issuers that serve many tenants (§6.1); then `tenant` is required (`tenant_required`). |
 | `aud_tenants` | As WAG: if set, `aud_tenant` must be one of them; if unset, `aud_tenant` must be absent. |
 | `max_lifetime` | Overrides the verifier's. |
@@ -156,9 +156,11 @@ bold; the OAuth error follows in brackets.
       resources, else empty (the application picks a default).
 18. Scope, as WAG step 17 with policy `scopes` optional (absent = no
     restriction):
-    * request `scope` with tokens: each must be in the grant's `scope` (when it
-      has tokens) and in `scopes` (when set), else scope_not_allowed
-      [`invalid_scope`]; granted = requested;
+    * request `scope` with tokens: each must be in the grant's `scope` tokens
+      (or, when the grant has no `scope`, in `default_scope`) and in `scopes`
+      (when set), else scope_not_allowed [`invalid_scope`]; granted =
+      requested. Unlike WAG, a grant without `scope` never authorizes a
+      requested scope beyond `default_scope`: the IdP authorized none;
     * else grant `scope` with tokens: granted = those in `scopes` (all, when
       unset), in grant order; none → scope_not_allowed [`access_denied`];
     * else granted = `default_scope` (or empty).

@@ -5176,7 +5176,7 @@
         {
           "now": 1785271700,
           "request": {
-            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MjI5MSwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSJ9.GPyW6ku8aCXErC6RUZqwuvBPPAy8XxuIVG6uRLcATkVtDRPgEQU1yKQIayZ-SZzeDnMJRvmMFMKRvcQuLyBpdJmed5o53KdQAqqNgJzkI_TUnqAVvCvtUUWU9z_zB0rgdb_FgxHSrvabATSE1eXfUQjeAwJ3--1DBhs-osQY3s4atXCxViqATEHQPD3O0YPpLPooWJRoQAhLZNgmt1PbtuZXR6mJCL4e1r66wLDTvZILU0SsW3L1yX7sp2ydmKrmgGfw_2AhUQ7NbjNwnSjTuTuhN-7FEkG8_QaCS5NclRyZasw9P6twZKDnIKBoCJlEAMVobTdLHDpkzdeYpdi3NQ",
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MjI5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSJ9.S7nIGksh_lRRTxACZL-oQktBCN-aqMdSjFAHpI2z71Ki-PSOTZST49r2aVojNlky192Mee58nl46VqPjOFPnpOM4bAJRq7XBQv9WFMxTTzh9aif8lr4BHEstdtd6M1l3U1MO9SQCpkYAU-SKudtU3I4SujSwmPBBzJo1CtDidaDyVH9ibDlSvW3Ti0yx80EqFXg0li1oKionBEbAhUFS7lDhxrjIJkZY72BgKMryT9GaQQhVit5V6KVYrdODpvm0kbYSJRoc_aNhsv72qmAn2CPwx7psilPD7EHgarWBhX88eaReJiDcdsNpczaNrzJpdp-AFz4_Fb9dHwZ8AhSNmA",
             "client_id": "https://client.example.com/client.json"
           },
           "expect": {
@@ -6036,6 +6036,219 @@
       ]
     },
     {
+      "id": "scope-request-without-grant-scope",
+      "description": "No scope claim and no default: a requested scope was never authorized.",
+      "tags": [
+        "scope"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.brD49D-ic38lqc-sIr3ZyAK6a6mFifbwC9uP62RuVfcYmRbVSmauCsqqqKLkAulTUnNqdWxhyjEmRZRIIflHgmbJQJylqg0iv219fNggy-uUGp-tYYlrtX9o7QsoUYScAvqjtDTO1U0LsuVJGJGkTTYPkpbjXkJeq2njdx3IKIi8OigqfPRcnSxIVZKMJYKKshyad5wHB-R2QKV0-0MKoCyuCPJbokr4m4AkwWfixi_EPKjjwsFXBPZSQzr8DJtYgamunoaC-MFQAi-kZ9ganPTSmsdEEf5e34zqiv0Pv8xo2whjlsuYokh04U5iNtmNVj8NCLy2635z5yHs51RddQ",
+            "client_id": "https://client.example.com/client.json",
+            "scope": "admin"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_scope",
+            "reason": "scope_not_allowed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "scope-request-within-default",
+      "description": "No scope claim: a requested scope within default_scope.",
+      "tags": [
+        "scope",
+        "accept"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "scopes": [
+              "tickets:read",
+              "files:read"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.brD49D-ic38lqc-sIr3ZyAK6a6mFifbwC9uP62RuVfcYmRbVSmauCsqqqKLkAulTUnNqdWxhyjEmRZRIIflHgmbJQJylqg0iv219fNggy-uUGp-tYYlrtX9o7QsoUYScAvqjtDTO1U0LsuVJGJGkTTYPkpbjXkJeq2njdx3IKIi8OigqfPRcnSxIVZKMJYKKshyad5wHB-R2QKV0-0MKoCyuCPJbokr4m4AkwWfixi_EPKjjwsFXBPZSQzr8DJtYgamunoaC-MFQAi-kZ9ganPTSmsdEEf5e34zqiv0Pv8xo2whjlsuYokh04U5iNtmNVj8NCLy2635z5yHs51RddQ",
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "https://idp.example.com",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "scope-request-outside-default",
+      "description": "No scope claim: a requested scope outside default_scope.",
+      "tags": [
+        "scope"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {
+            "scopes": [
+              "tickets:read",
+              "files:read"
+            ],
+            "default_scope": "tickets:read"
+          }
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJlbWFpbCI6InBhdEBjb3JwLmV4YW1wbGUifQ.brD49D-ic38lqc-sIr3ZyAK6a6mFifbwC9uP62RuVfcYmRbVSmauCsqqqKLkAulTUnNqdWxhyjEmRZRIIflHgmbJQJylqg0iv219fNggy-uUGp-tYYlrtX9o7QsoUYScAvqjtDTO1U0LsuVJGJGkTTYPkpbjXkJeq2njdx3IKIi8OigqfPRcnSxIVZKMJYKKshyad5wHB-R2QKV0-0MKoCyuCPJbokr4m4AkwWfixi_EPKjjwsFXBPZSQzr8DJtYgamunoaC-MFQAi-kZ9ganPTSmsdEEf5e34zqiv0Pv8xo2whjlsuYokh04U5iNtmNVj8NCLy2635z5yHs51RddQ",
+            "client_id": "https://client.example.com/client.json",
+            "scope": "files:read"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_scope",
+            "reason": "scope_not_allowed"
+          }
+        }
+      ]
+    },
+    {
       "id": "scope-policy-empty-intersection",
       "description": "None of the grant's scopes is allowed: access_denied.",
       "tags": [
@@ -6487,6 +6700,57 @@
             ],
             "default_scope": "b"
           }
+        }
+      ],
+      "http": {},
+      "expect_config_error": "policy_invalid"
+    },
+    {
+      "id": "config-tenant-single-tenant",
+      "description": "A tenant pin without multi_tenant.",
+      "tags": [
+        "config"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {},
+          "tenant": "t-acme"
         }
       ],
       "http": {},

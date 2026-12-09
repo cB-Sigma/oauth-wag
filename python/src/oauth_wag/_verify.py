@@ -5,11 +5,11 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
-from ._config import Registration, check_issuer_url, check_unambiguous
+from ._config import Registration, TenantPin, check_issuer_url, check_unambiguous
 from ._errors import ConfigError, WagError
 from ._jose import SUPPORTED_ALGS, JoseError, ParsedJws, parse_compact, verify_signature
 from ._keys import AsyncFetcher, Fetcher, KeySource, default_async_fetcher, default_fetcher
@@ -93,41 +93,21 @@ class Verifier:
     _sources: dict[str, KeySource] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        for name in ("clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval"):
-            v = getattr(self, name)
-            # 30 and 30.0 are the same JSON number
-            if isinstance(v, float) and v.is_integer() and abs(v) < 9e15:
-                object.__setattr__(self, name, int(v))
+        integral_settings(self, ("clock_skew", "max_lifetime", "key_cache_ttl", "key_refetch_interval"))
         try:
             check_issuer_url(self.issuer, allow_loopback_http=True)
             if self.token_endpoint is not None:
                 check_issuer_url(self.token_endpoint, "token_endpoint", allow_loopback_http=True)
         except ValueError as exc:
             raise ConfigError("issuer_invalid", str(exc)) from None
-        if (
-            isinstance(self.clock_skew, bool)
-            or not isinstance(self.clock_skew, int)
-            or not 0 <= self.clock_skew <= MAX_CLOCK_SKEW
-        ):
-            raise ConfigError("verifier_invalid", f"clock_skew must be between 0 and {MAX_CLOCK_SKEW}")
-        if not isinstance(self.require_resource, bool):
-            raise ConfigError("verifier_invalid", "require_resource must be a boolean")
-        if isinstance(self.max_lifetime, bool) or not isinstance(self.max_lifetime, int) or self.max_lifetime <= 0:
-            raise ConfigError("verifier_invalid", "max_lifetime must be positive")
-        for name in ("key_cache_ttl", "key_refetch_interval"):
-            v = getattr(self, name)
-            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-                raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
+        check_common_settings(self)
         regs = tuple(r.normalized() for r in self.registrations)
         check_unambiguous(regs)
         put = object.__setattr__
         put(self, "registrations", regs)
         put(self, "_regs", regs)
         put(self, "_sources", {r.id: KeySource(r, self.key_cache_ttl, self.key_refetch_interval) for r in regs})
-        if self.replay_store is None:
-            put(self, "replay_store", MemoryReplayStore())
-        elif not isinstance(self.replay_store, (ReplayStore, AsyncReplayStore)):
-            raise ConfigError("verifier_invalid", "replay_store has neither insert_if_absent nor ainsert_if_absent")
+        put(self, "replay_store", default_replay_store(self.replay_store))
 
     @classmethod
     def from_config(
@@ -181,16 +161,10 @@ class Verifier:
             grant, rkey, ttl = self._after_keys(pending, keys, resource, scope, t)
         except JoseError as exc:
             raise WagError(exc.reason, exc.detail) from None
-        store = self.replay_store
         try:
-            if isinstance(store, ReplayStore):
-                inserted = store.insert_if_absent(rkey, ttl)
-            else:
-                raise TypeError("replay store has no synchronous insert_if_absent; use averify()")
-        except Exception as exc:
-            raise WagError("replay_unavailable", f"replay store failed ({type(exc).__name__})") from None
-        if not inserted:
-            raise WagError("replay", "this grant's jti was already used")
+            insert_replay(self.replay_store, rkey, ttl, "replay")
+        except JoseError as exc:
+            raise WagError(exc.reason, exc.detail) from None
         return grant
 
     async def averify(
@@ -204,18 +178,10 @@ class Verifier:
             grant, rkey, ttl = self._after_keys(pending, keys, resource, scope, t)
         except JoseError as exc:
             raise WagError(exc.reason, exc.detail) from None
-        store = self.replay_store
         try:
-            if isinstance(store, AsyncReplayStore):
-                inserted = await store.ainsert_if_absent(rkey, ttl)
-            elif isinstance(store, ReplayStore):
-                inserted = store.insert_if_absent(rkey, ttl)
-            else:
-                raise TypeError("invalid replay store")
-        except Exception as exc:
-            raise WagError("replay_unavailable", f"replay store failed ({type(exc).__name__})") from None
-        if not inserted:
-            raise WagError("replay", "this grant's jti was already used")
+            await ainsert_replay(self.replay_store, rkey, ttl, "replay")
+        except JoseError as exc:
+            raise WagError(exc.reason, exc.detail) from None
         return grant
 
     # ------------------------------------------------------------------ steps 1-7
@@ -254,22 +220,7 @@ class Verifier:
         return _Pending(parsed, reg, alg, kid, self._sources[reg.id])
 
     def _match(self, iss: str, claims: Mapping[str, Any]) -> Registration:
-        same = [r for r in self._regs if r.issuer == iss]
-        if not same:
-            raise JoseError("issuer_unknown", "the issuer is not registered at this authorization server")
-        hits = []
-        for r in same:
-            if r.tenant is None:
-                hits.append(r)
-            else:
-                v = claims.get(r.tenant.claim)
-                if isinstance(v, str) and v == r.tenant.value:
-                    hits.append(r)
-        if not hits:
-            raise JoseError("tenant_unknown", "the issuer is registered, but not for this tenant")
-        if len(hits) > 1:
-            raise JoseError("issuer_ambiguous", "the grant matches more than one registration")
-        return hits[0]
+        return match_registration([(r, r.issuer, r.tenant) for r in self._regs], iss, claims)
 
     # ------------------------------------------------------------------ steps 8-17
 
@@ -313,20 +264,10 @@ class Verifier:
             raise JoseError("aud_mismatch", "aud must be exactly this authorization server's issuer")
 
         s = self.clock_skew  # 13
-        if now >= exp + s:
-            raise JoseError("expired", "the grant has expired")
-        if (nbf is not None and nbf > now + s) or iat > now + s:
-            raise JoseError("not_yet_valid", "the grant is not valid yet (nbf/iat in the future)")
         max_life = reg.max_lifetime if reg.max_lifetime is not None else self.max_lifetime
-        if exp - iat > max_life:
-            raise JoseError("lifetime_exceeded", f"exp - iat exceeds {max_life} seconds")
+        check_times(exp, iat, nbf, now, s, max_life)
 
-        aud_tenant = c.get("aud_tenant")  # 14
-        if reg.aud_tenants:
-            if not isinstance(aud_tenant, str) or aud_tenant not in reg.aud_tenants:
-                raise JoseError("aud_tenant_invalid", "aud_tenant is missing or not configured for this registration")
-        elif "aud_tenant" in c:
-            raise JoseError("aud_tenant_invalid", "aud_tenant is present but this registration configures none")
+        check_aud_tenant(c, reg.aud_tenants)  # 14
 
         pol = reg.policy  # 15
         assert pol is not None
@@ -335,13 +276,7 @@ class Verifier:
             sub.startswith(reg.subject_prefix_rule) and _AGENT_ID.fullmatch(sub[len(reg.subject_prefix_rule) :])
         ):
             raise JoseError("agent_not_allowed", "sub does not belong to the pinned organization")
-        if pol.subjects is not None and sub not in pol.subjects:
-            raise JoseError("agent_not_allowed", "this agent is not allowed")
-        if pol.subject_prefix is not None and not sub.startswith(pol.subject_prefix):
-            raise JoseError("agent_not_allowed", "this agent is not allowed")
-        for name, allowed in (pol.claims or {}).items():
-            if not _claim_matches(c.get(name), allowed, name in c):
-                raise JoseError("agent_not_allowed", f"claim {name} does not match the policy")
+        check_subject_policy(sub, c, pol.subjects, pol.subject_prefix, pol.claims, "agent")
 
         if resource is None or resource == "":  # 16
             if self.require_resource:
@@ -371,6 +306,130 @@ class Verifier:
 
 
 # ---------------------------------------------------------------------- helpers
+# Shared with the ID-JAG verifier (oauth_wag.idjag) and CIMD client authentication.
+
+_R = TypeVar("_R")
+
+
+def integral_settings(obj: Any, names: Iterable[str]) -> None:
+    """Turn integral floats (30.0 is the JSON number 30) into ints on a frozen settings object."""
+    for name in names:
+        v = getattr(obj, name)
+        if isinstance(v, float) and v.is_integer() and abs(v) < 9e15:
+            object.__setattr__(obj, name, int(v))
+
+
+def check_common_settings(obj: Any) -> None:
+    """clock_skew, require_resource, max_lifetime, key_cache_ttl, key_refetch_interval (verifier_invalid)."""
+    if (
+        isinstance(obj.clock_skew, bool)
+        or not isinstance(obj.clock_skew, int)
+        or not 0 <= obj.clock_skew <= MAX_CLOCK_SKEW
+    ):
+        raise ConfigError("verifier_invalid", f"clock_skew must be between 0 and {MAX_CLOCK_SKEW}")
+    if not isinstance(obj.require_resource, bool):
+        raise ConfigError("verifier_invalid", "require_resource must be a boolean")
+    if isinstance(obj.max_lifetime, bool) or not isinstance(obj.max_lifetime, int) or obj.max_lifetime <= 0:
+        raise ConfigError("verifier_invalid", "max_lifetime must be positive")
+    for name in ("key_cache_ttl", "key_refetch_interval"):
+        v = getattr(obj, name)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
+
+
+def default_replay_store(store: Any) -> ReplayStore | AsyncReplayStore:
+    """The given store, checked, or a fresh in-memory one."""
+    if store is None:
+        return MemoryReplayStore()
+    if not isinstance(store, (ReplayStore, AsyncReplayStore)):
+        raise ConfigError("verifier_invalid", "replay_store has neither insert_if_absent nor ainsert_if_absent")
+    return store
+
+
+def insert_replay(store: Any, key: str, ttl: int, seen_reason: str) -> None:
+    """Spend a single-use key. Raises JoseError(seen_reason) if seen, replay_unavailable on store errors."""
+    try:
+        if isinstance(store, ReplayStore):
+            inserted = store.insert_if_absent(key, ttl)
+        else:
+            raise TypeError("replay store has no synchronous insert_if_absent; use the async API")
+    except Exception as exc:
+        raise JoseError("replay_unavailable", f"replay store failed ({type(exc).__name__})") from None
+    if not inserted:
+        raise JoseError(seen_reason, "this jti was already used")
+
+
+async def ainsert_replay(store: Any, key: str, ttl: int, seen_reason: str) -> None:
+    """Async :func:`insert_replay` (falls back to a synchronous store)."""
+    try:
+        if isinstance(store, AsyncReplayStore):
+            inserted = await store.ainsert_if_absent(key, ttl)
+        elif isinstance(store, ReplayStore):
+            inserted = store.insert_if_absent(key, ttl)
+        else:
+            raise TypeError("invalid replay store")
+    except Exception as exc:
+        raise JoseError("replay_unavailable", f"replay store failed ({type(exc).__name__})") from None
+    if not inserted:
+        raise JoseError(seen_reason, "this jti was already used")
+
+
+def match_registration(entries: Sequence[tuple[_R, str, TenantPin | None]], iss: str, claims: Mapping[str, Any]) -> _R:
+    """Design step 6 over ``(registration, issuer, tenant pin)`` entries."""
+    same = [(r, pin) for r, issuer, pin in entries if issuer == iss]
+    if not same:
+        raise JoseError("issuer_unknown", "the issuer is not registered at this authorization server")
+    hits = []
+    for r, pin in same:
+        if pin is None:
+            hits.append(r)
+        else:
+            v = claims.get(pin.claim)
+            if isinstance(v, str) and v == pin.value:
+                hits.append(r)
+    if not hits:
+        raise JoseError("tenant_unknown", "the issuer is registered, but not for this tenant")
+    if len(hits) > 1:
+        raise JoseError("issuer_ambiguous", "the grant matches more than one registration")
+    return hits[0]
+
+
+def check_times(exp: float, iat: float, nbf: Any, now: float, skew: int, max_life: int) -> None:
+    """Design step 13: expired, not_yet_valid, lifetime_exceeded."""
+    if now >= exp + skew:
+        raise JoseError("expired", "the grant has expired")
+    if (nbf is not None and nbf > now + skew) or iat > now + skew:
+        raise JoseError("not_yet_valid", "the grant is not valid yet (nbf/iat in the future)")
+    if exp - iat > max_life:
+        raise JoseError("lifetime_exceeded", f"exp - iat exceeds {max_life} seconds")
+
+
+def check_aud_tenant(c: Mapping[str, Any], aud_tenants: Sequence[str] | None) -> None:
+    """Design step 14."""
+    aud_tenant = c.get("aud_tenant")
+    if aud_tenants:
+        if not isinstance(aud_tenant, str) or aud_tenant not in aud_tenants:
+            raise JoseError("aud_tenant_invalid", "aud_tenant is missing or not configured for this registration")
+    elif "aud_tenant" in c:
+        raise JoseError("aud_tenant_invalid", "aud_tenant is present but this registration configures none")
+
+
+def check_subject_policy(
+    sub: str,
+    c: Mapping[str, Any],
+    subjects: Sequence[str] | None,
+    prefix: str | None,
+    claims: Mapping[str, Sequence[Any]] | None,
+    who: str,
+) -> None:
+    """Policy ``subjects``, ``subject_prefix`` and ``claims`` (agent_not_allowed)."""
+    if subjects is not None and sub not in subjects:
+        raise JoseError("agent_not_allowed", f"this {who} is not allowed")
+    if prefix is not None and not sub.startswith(prefix):
+        raise JoseError("agent_not_allowed", f"this {who} is not allowed")
+    for name, allowed in (claims or {}).items():
+        if not _claim_matches(c.get(name), allowed, name in c):
+            raise JoseError("agent_not_allowed", f"claim {name} does not match the policy")
 
 
 def iss_of(c: Mapping[str, Any]) -> str:

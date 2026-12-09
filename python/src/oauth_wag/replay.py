@@ -32,14 +32,19 @@ def replay_key(issuer: str, tenant_claim: str | None, tenant_value: str | None, 
     ``"oauth-wag:jti:" + hex(sha256(f(issuer) + f(tenant_claim) + f(tenant_value) + f(jti)))``
     where ``f`` is a netstring of the UTF-8 bytes (``b"<len>:<bytes>,"``) and ``b"~"`` for none.
     """
+    return "oauth-wag:jti:" + netstring_digest(issuer, tenant_claim, tenant_value, jti)
+
+
+def netstring_digest(*parts: str | None) -> str:
+    """hex(SHA-256) over netstrings of the parts' UTF-8 bytes, ``~`` for None."""
     h = hashlib.sha256()
-    for part in (issuer, tenant_claim, tenant_value, jti):
+    for part in parts:
         if part is None:
             h.update(b"~")
         else:
             raw = part.encode("utf-8")
             h.update(b"%d:%s," % (len(raw), raw))
-    return "oauth-wag:jti:" + h.hexdigest()
+    return h.hexdigest()
 
 
 class MemoryReplayStore:

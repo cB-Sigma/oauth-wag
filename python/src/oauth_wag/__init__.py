@@ -24,13 +24,17 @@ Quick start (authorization server side)::
     grant = verifier.verify(assertion, resource="https://mcp.example.com/mcp")
     grant.agent   # AgentKey(issuer, tenant, subject): key agent records on this
     grant.scope   # the scope to put in your access token
+
+ID-JAG (enterprise IdP grants for a person) lives in :mod:`oauth_wag.idjag`; Client
+ID Metadata Documents (URL client_ids, ``private_key_jwt``) in :mod:`oauth_wag.cimd`.
 """
 
 from ._config import CLAUDE_TAG_ISSUER, Policy, Registration, TenantPin
-from ._errors import REASONS, ConfigError, SignError, WagError
+from ._errors import CIMD_REASONS, IDJAG_REASONS, REASONS, ConfigError, SignError, WagError
 from ._jose import SUPPORTED_ALGS, SigningKey
 from ._keys import HttpResponse, default_async_fetcher, default_fetcher
 from ._metadata import (
+    IDJAG_GRANT_PROFILE,
     JWT_BEARER,
     WAG_GRANT_PROFILE,
     WAG_TOKEN_TYPE,
@@ -51,7 +55,10 @@ from .token_endpoint import TokenRequest, TokenRequestError, error_response, par
 __version__ = "0.2.0"
 
 __all__ = [
+    "CIMD_REASONS",
     "CLAUDE_TAG_ISSUER",
+    "IDJAG_GRANT_PROFILE",
+    "IDJAG_REASONS",
     "JWT_BEARER",
     "REASONS",
     "SUPPORTED_ALGS",
