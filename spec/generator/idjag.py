@@ -214,8 +214,16 @@ def build_cases() -> None:
     case("accept-single-tenant-ignores-tenant", "A single-tenant registration ignores a tenant claim.",
          step(tok(claims(tenant="whatever")), ok()), tags=("accept", "tenant"))
     case("accept-trusted-email", "email and aud_sub are returned only when the registration trusts them.",
-         step(tok(claims(aud_sub="u-77")), ok(email="pat@corp.example", aud_sub="u-77")),
+         step(tok(claims(aud_sub="u-77")), ok(email="pat@corp.example", email_verified=False, aud_sub="u-77")),
          registrations=[reg(trust_email=True, trust_aud_sub=True)], tags=("accept", "subject"))
+    case("accept-email-verified", "email_verified is returned with a trusted email.",
+         step(tok(claims(email_verified=True)), ok(email="pat@corp.example", email_verified=True)),
+         registrations=[reg(trust_email=True)], tags=("accept", "subject"))
+    case("accept-email-unverified", "A trusted email without email_verified reports false.",
+         step(good, ok(email="pat@corp.example", email_verified=False)),
+         registrations=[reg(trust_email=True)], tags=("accept", "subject"))
+    case("email-verified-string", "email_verified must be a boolean.",
+         step(tok(claims(email_verified="true")), fail("claim_invalid")), tags=("claims",))
     case("accept-untrusted-email", "Untrusted email and aud_sub are not returned.",
          step(tok(claims(aud_sub="u-77")), ok()), tags=("accept", "subject"))
     case("accept-aud-tenant", "aud_tenant listed in the registration.",

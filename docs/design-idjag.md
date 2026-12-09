@@ -129,6 +129,7 @@ bold; the OAuth error follows in brackets.
     `exp <= iat`, `nbf` (optional, as WAG), `scope` (string), `resource` (a
     non-empty string, or a non-empty array of unique non-empty strings),
     `tenant`, `aud_tenant`, `aud_sub`, `email` (strings when present),
+    `email_verified` (boolean when present),
     `act` (object), `authorization_details` (array), `sub_id` (object) →
     claim_invalid.
 11. `cnf` present → cnf_unsupported [`invalid_grant`] (§9.11: an unsupported
@@ -192,7 +193,7 @@ new: the calling client sent a bad request.
 | `client_id` | The authenticated client. |
 | `scope` | Granted scopes (space-separated string). |
 | `resources` | Granted audience (list). |
-| `email`, `aud_sub` | Only when the registration trusts them; otherwise absent. |
+| `email`, `email_verified`, `aud_sub` | Only when the registration trusts them; otherwise absent. `email_verified` is the claim's value, `false` when the claim is absent: map people by email only when it is `true`. |
 | `registration` | The matched registration id. |
 | `claims` | All verified claims (`act`, `authorization_details`, `sub_id`, `amr` … passed through, not interpreted). |
 
@@ -201,6 +202,18 @@ Applications resolve the person to a local account with a hook
 reason **user_unknown** (administrator). The access token issued afterwards must
 be audience-restricted to `resources` (MCP EMA §5.1); refresh tokens should not
 be issued (§4.4.4).
+
+### API shape
+
+Every language offers the WAG pattern: `check(assertion, request)` runs steps
+0–18 and returns the result **without** writing to the replay store;
+`consume(result)` performs step 19; `verify` is `check` then `consume`. An
+acceptor that applies its own policy between the two calls `check`, decides,
+then `consume`s, so a refused request never spends the `jti`. The ID-JAG
+replay key is exported (`idjag_replay_key(result)` or the language's
+equivalent); it is the WAG function applied to (`iss`, `"tenant"` or absent,
+tenant value, `jti`). Errors have the WAG shape (`error`, `reason`, `actor`,
+`description`).
 
 ## 7. Signer (tests and mock IdPs)
 

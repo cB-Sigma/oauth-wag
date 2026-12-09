@@ -1227,7 +1227,221 @@
               "https://mcp.example.com/mcp"
             ],
             "email": "pat@corp.example",
+            "email_verified": false,
             "aud_sub": "u-77"
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-email-verified",
+      "description": "email_verified is returned with a trusted email.",
+      "tags": [
+        "accept",
+        "subject"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {},
+          "trust_email": true
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSIsImVtYWlsX3ZlcmlmaWVkIjp0cnVlfQ.EGEVDJ_7vm7BvuhN7_gVk6xedujNcpbyHqxEQZQ8OTwi9M--0hGuY1wKa3zpBr6L9_H8RuTXjimA0_1RKizrWbDSbatXSQQ3-9icoxDl0zD-tWZEEzvxwfDYpOyqV00bRLiiJztnEHhFaF3xCXdL6ymNkiWn_C1LN-7UW1zT6JKRAh3IDLpSP-oy83bBvqzRgJFnBkc5Ia5ZD9yYK9T3JvLSc4MZkQGfxQ1jaMddAcW3p5HZnK18mk7tV27hcxgRRLvy4E_VdxDC8alHn0kXtuwsJEfxRrBFIjCOzYRGHM2Xk-JS0SfMPSzGpfjVTkCG1Gb4kAxEVgMTUIswlBzEaA",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "https://idp.example.com",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ],
+            "email": "pat@corp.example",
+            "email_verified": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "accept-email-unverified",
+      "description": "A trusted email without email_verified reports false.",
+      "tags": [
+        "accept",
+        "subject"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {},
+          "trust_email": true
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSJ9.1z7MtKKtRAHHCdCbPS6DYd8nMUDoWzoCW4LbA48c6KCV2g2sF79mydMUTBAim8_LYHlGaJk0u4h5BJoF4YlTcfCDPqK4C09GYXMDMb7wWdBLFsjmCc7CjPe1x-ECRjKKmWQpA0ePupSFzbl_ihyMVvPeDULROGUUKgoTeiywjy7-52XJ653MjFR64rnZrwz-e9FH99t_wSOVgpcVHrnaVH1LFb04BlJ0wRJFSbGDuEMOFNzqXpvE7CqbKsRD-TZ4ia_V21lR_TS0PpBas3GXvhRF_ZXlyBWe04unfYRV-RCyw9oyPO2XE1Th9-zuNNGQSV4eiuMsH2ULcKwepMRRuQ",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": true,
+            "user": {
+              "issuer": "https://idp.example.com",
+              "tenant": null,
+              "subject": "00u1a2b3c4d5e6f7"
+            },
+            "client_id": "https://client.example.com/client.json",
+            "scope": "tickets:read comments:write",
+            "resources": [
+              "https://mcp.example.com/mcp"
+            ],
+            "email": "pat@corp.example",
+            "email_verified": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "email-verified-string",
+      "description": "email_verified must be a boolean.",
+      "tags": [
+        "claims"
+      ],
+      "verifier": {
+        "issuer": "https://as.example.com",
+        "resources": [
+          "https://mcp.example.com/mcp",
+          "https://mcp2.example.com/mcp"
+        ],
+        "require_resource": false,
+        "single_use": true,
+        "clock_skew": 30,
+        "max_lifetime": 300,
+        "key_cache_ttl": 300,
+        "key_refetch_interval": 30
+      },
+      "registrations": [
+        {
+          "id": "corp",
+          "issuer": "https://idp.example.com",
+          "jwks": {
+            "keys": [
+              {
+                "kty": "RSA",
+                "kid": "wip-rs256-1",
+                "alg": "RS256",
+                "use": "sig",
+                "n": "2IVNG23A7EtVysm8NhGR0WOL4SYeevIFCCBekjzpLUT7B6q7RL7sCakDVA0Psc6WN-ewZ4HhvaGQ5BQPCoOl8zSBVtt1-VtbylEFO8ZHQUsIV6RzzXAK1iELYtknWPEe4ELyz51WATF_yu3NbF3epYPpCPfaV52f6nl7aF7h91X-Z1jAbohgZAWu_K32XXFmX-FWDThR1-73uek3HFWVLD_a6A8UxZ2LEurZhr5Sg2zDRcjaRjvkBsJ5UU6VvOGzHc_DRUCY_d_YLc4KevQrIgVIX6no7f1o-UiDLgsS6s3BRbhV6Ny7Ul94kTAVn6UV2iyqfex7ZqZ7uuJ3z7380w",
+                "e": "AQAB"
+              },
+              {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": "wip-es256-1",
+                "alg": "ES256",
+                "use": "sig",
+                "x": "BPxdkiApLFn9yp7ZuRMNM7GLkQNxqRclHqLeivCQS_c",
+                "y": "UuMrPXxx2wNZ7vId99GL1qiCRziC2M7PVLFoBtyrJ1M"
+              }
+            ]
+          },
+          "policy": {}
+        }
+      ],
+      "http": {},
+      "steps": [
+        {
+          "now": 1785271700,
+          "request": {
+            "assertion": "eyJ0eXAiOiJvYXV0aC1pZC1qYWcrand0IiwiYWxnIjoiUlMyNTYiLCJraWQiOiJ3aXAtcnMyNTYtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsInN1YiI6IjAwdTFhMmIzYzRkNWU2ZjciLCJhdWQiOiJodHRwczovL2FzLmV4YW1wbGUuY29tIiwiY2xpZW50X2lkIjoiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS5jb20vY2xpZW50Lmpzb24iLCJqdGkiOiI5ZjFjNmEyZS00YjdkLTRlMGEtOGMzZi0yZDViN2U5YTFjNDAiLCJpYXQiOjE3ODUyNzE2OTAsImV4cCI6MTc4NTI3MTk5MCwicmVzb3VyY2UiOiJodHRwczovL21jcC5leGFtcGxlLmNvbS9tY3AiLCJzY29wZSI6InRpY2tldHM6cmVhZCBjb21tZW50czp3cml0ZSIsImVtYWlsIjoicGF0QGNvcnAuZXhhbXBsZSIsImVtYWlsX3ZlcmlmaWVkIjoidHJ1ZSJ9.gJEaXjCKm8WdLjgnWoGWblq6KjEMYsEyEnmMDMOgGklCXiKL74YWmMZIQw_fzHKw_jmbQCfEjkU4_Wo25dthtipsT27OdWKdc3AlCb6D5NZpO5z29KMcH_MinoXXklFLRjVvT4jcIrF1Q9e2Qva4hptHd-VwK14lYASWVqaTSqJ56wiqDMGNDD6QLQVw4E8yWJL3OUIM1z5fhBaPZ_F79p2RgQrwMA4BaTqcxglgFUiGr2hJM_ORtJgN4ww6cPjwlWCHZq6TGNkIjFd01CJz7hrSn7C7VmzCKFikNy_P_hfTiEEcGm30cMSxxjG1MvT7I_romzgV9MwVvde9bB7XsA",
+            "client_id": "https://client.example.com/client.json"
+          },
+          "expect": {
+            "ok": false,
+            "error": "invalid_grant",
+            "reason": "claim_invalid"
           }
         }
       ]

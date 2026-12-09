@@ -396,6 +396,9 @@
                 },
                 "claims": {
                   "type": "object"
+                },
+                "email_verified": {
+                  "type": "boolean"
                 }
               }
             },
