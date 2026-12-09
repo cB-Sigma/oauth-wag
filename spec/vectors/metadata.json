@@ -1,0 +1,147 @@
+{
+  "format": "oauth-wag-vectors/1",
+  "spec": "draft-carleton-workload-authz-grant-02",
+  "generated_by": "spec/generator/generate.py (do not edit by hand)",
+  "cases": [
+    {
+      "id": "as-metadata-minimal",
+      "kind": "authorization_server",
+      "description": "RFC 8414 metadata advertising WAG support.",
+      "input": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token"
+      },
+      "expect": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "grant_types_supported": [
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "authorization_grant_profiles_supported": [
+          "urn:ietf:params:oauth:grant-profile:wag"
+        ]
+      }
+    },
+    {
+      "id": "as-metadata-merge",
+      "kind": "authorization_server",
+      "description": "Existing metadata is kept; values are appended once, never duplicated.",
+      "input": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "base": {
+          "issuer": "https://as.example.com",
+          "token_endpoint": "https://as.example.com/token",
+          "jwks_uri": "https://as.example.com/jwks",
+          "grant_types_supported": [
+            "client_credentials",
+            "urn:ietf:params:oauth:grant-type:jwt-bearer"
+          ],
+          "authorization_grant_profiles_supported": [
+            "urn:example:other"
+          ]
+        }
+      },
+      "expect": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "jwks_uri": "https://as.example.com/jwks",
+        "grant_types_supported": [
+          "client_credentials",
+          "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        ],
+        "authorization_grant_profiles_supported": [
+          "urn:example:other",
+          "urn:ietf:params:oauth:grant-profile:wag"
+        ]
+      }
+    },
+    {
+      "id": "as-metadata-issuer-mismatch",
+      "kind": "authorization_server",
+      "description": "base metadata with a different issuer is an error.",
+      "input": {
+        "issuer": "https://as.example.com",
+        "token_endpoint": "https://as.example.com/token",
+        "base": {
+          "issuer": "https://x.example"
+        }
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "as-metadata-issuer-http",
+      "kind": "authorization_server",
+      "description": "issuer must be https without query or fragment.",
+      "input": {
+        "issuer": "http://as.example.com",
+        "token_endpoint": "https://as.example.com/token"
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    },
+    {
+      "id": "prm-minimal",
+      "kind": "protected_resource",
+      "description": "RFC 9728 protected resource metadata.",
+      "input": {
+        "resource": "https://mcp.example.com/mcp",
+        "authorization_servers": [
+          "https://as.example.com"
+        ]
+      },
+      "expect": {
+        "resource": "https://mcp.example.com/mcp",
+        "authorization_servers": [
+          "https://as.example.com"
+        ],
+        "bearer_methods_supported": [
+          "header"
+        ]
+      }
+    },
+    {
+      "id": "prm-full",
+      "kind": "protected_resource",
+      "description": "With scopes and a resource name.",
+      "input": {
+        "resource": "https://mcp.example.com/mcp",
+        "authorization_servers": [
+          "https://as.example.com"
+        ],
+        "scopes_supported": [
+          "tickets:read"
+        ],
+        "resource_name": "Ticket tracker MCP"
+      },
+      "expect": {
+        "resource": "https://mcp.example.com/mcp",
+        "authorization_servers": [
+          "https://as.example.com"
+        ],
+        "bearer_methods_supported": [
+          "header"
+        ],
+        "scopes_supported": [
+          "tickets:read"
+        ],
+        "resource_name": "Ticket tracker MCP"
+      }
+    },
+    {
+      "id": "prm-no-as",
+      "kind": "protected_resource",
+      "description": "At least one authorization server is required.",
+      "input": {
+        "resource": "https://mcp.example.com/mcp",
+        "authorization_servers": []
+      },
+      "expect": {
+        "error": "invalid_argument"
+      }
+    }
+  ]
+}
