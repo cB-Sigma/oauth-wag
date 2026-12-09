@@ -11,7 +11,8 @@ name: Release
 # already published.
 #
 # Secrets (never printed):
-#   PYPI_API_TOKEN        required for pypi (an account-wide token for the first upload of a new project)
+#   (none for PyPI: it uses Trusted Publishing; the publisher on pypi.org names
+#    cB-Sigma/oauth-wag, workflow release.yml, no environment)
 #   NPM_TOKEN             optional; the npm job is skipped without it
 #   CARGO_REGISTRY_TOKEN  optional; the crates.io job is skipped without it
 on:
@@ -89,6 +90,8 @@ jobs:
     name: publish to PyPI
     needs: [meta, python-dist]
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # PyPI Trusted Publishing (no API token) and attestations
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -96,7 +99,6 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
           skip-existing: true
 
   npm:
