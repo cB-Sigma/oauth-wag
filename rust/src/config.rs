@@ -85,7 +85,6 @@ pub struct Registration {
     pub claude_tag: bool,
     pub(crate) subject_prefix_rule: Option<String>,
     pub(crate) extra_typs: bool,
-    pub(crate) validated: bool,
 }
 
 impl Registration {
@@ -108,7 +107,6 @@ impl Registration {
             claude_tag: false,
             subject_prefix_rule: None,
             extra_typs: false,
-            validated: false,
         }
     }
 
@@ -150,7 +148,6 @@ impl Registration {
             claude_tag: true,
             subject_prefix_rule: None,
             extra_typs: false,
-            validated: false,
         }
     }
 
@@ -176,6 +173,16 @@ impl Registration {
             return Err(ConfigError::new(
                 C::PolicyInvalid,
                 format!("unknown registration field {k}"),
+            ));
+        }
+        if let Some(k) = o
+            .iter()
+            .find(|(k, v)| v.is_null() && k.as_str() != "policy")
+            .map(|(k, _)| k)
+        {
+            return Err(ConfigError::new(
+                C::PolicyInvalid,
+                format!("registration field {k} must not be null"),
             ));
         }
         let id = o
@@ -276,7 +283,6 @@ impl Registration {
             claude_tag,
             subject_prefix_rule: None,
             extra_typs: false,
-            validated: false,
         };
         let raw = RawExtras {
             n_sources: if o.contains_key("jwks") as u8
@@ -291,7 +297,7 @@ impl Registration {
                     + o.contains_key("discovery") as u8) as usize
             },
             issuer_given: o.contains_key("issuer"),
-            policy: o.get("policy").cloned(),
+            policy: o.get("policy").filter(|p| !p.is_null()).cloned(),
             aud_tenants: o.get("aud_tenants").cloned(),
             max_lifetime: o.get("max_lifetime").cloned(),
         };
@@ -304,10 +310,25 @@ impl Registration {
     }
 
     fn resolve_with(mut self, raw: Option<RawExtras>) -> Result<Registration, ConfigError> {
-        if self.validated {
-            return Ok(self);
-        }
         let id = self.id.clone();
+        if self.claude_tag && self.subject_prefix_rule.is_some() {
+            // Already expanded by an earlier validation: undo the expansion if it is intact,
+            // then validate everything again (fields are public and may have been changed).
+            let intact = self.issuer == CLAUDE_TAG_ISSUER
+                && matches!(&self.keys, Some(KeySourceConfig::JwksUri(u)) if u == CLAUDE_TAG_JWKS_URI)
+                && self.max_lifetime == Some(600);
+            if !intact {
+                return Err(ConfigError::new(
+                    C::PolicyInvalid,
+                    format!("registration {id}: the Claude Tag profile sets the issuer, keys and lifetime itself"),
+                ));
+            }
+            self.issuer = String::new();
+            self.keys = None;
+            self.max_lifetime = None;
+            self.subject_prefix_rule = None;
+            self.extra_typs = false;
+        }
         let err = |c, m: String| Err(ConfigError::new(c, format!("registration {id}: {m}")));
         let n_sources = raw
             .as_ref()
@@ -433,7 +454,6 @@ impl Registration {
                 "the policy must restrict agents (subjects, subject_prefix or claims), not only the issuer".into(),
             );
         }
-        self.validated = true;
         Ok(self)
     }
 }
@@ -561,68 +581,114 @@ fn constrains_agents(p: &Policy, tenant_claim: Option<&str>) -> bool {
         })
 }
 
-/// https URL with a host, no userinfo and no `?` (unless `allow_query`) or `#`.
-/// `allow_loopback_http` admits http://localhost, 127.0.0.1 and [::1] (authorization server only).
+/// The URL grammar of docs/design.md section 3, identical in every oauth-wag language: a literal
+/// lower-case `https://`, a DNS name or bracketed IPv6 host, an optional port up to 65535, an
+/// RFC 3986 path, no userinfo or fragment, and a query only if `allow_query`.
+/// `allow_loopback_http` admits `http://localhost`, `http://127.0.0.1` and `http://[::1]`.
 pub(crate) fn check_issuer_url(
     value: &str,
     allow_loopback_http: bool,
     allow_query: bool,
 ) -> Result<(), String> {
-    let bad = || {
-        Err(format!(
-            "must be an https URL without query or fragment: {:?}",
-            value.chars().take(80).collect::<String>()
-        ))
-    };
-    let rest = if let Some(r) = value.strip_prefix("https://") {
-        r
-    } else if let Some(r) = value
+    let ok = if let Some(rest) = value.strip_prefix("https://") {
+        let (host_len, rest) = host(rest);
+        host_len > 0 && tail(rest, allow_query)
+    } else if let Some(rest) = value
         .strip_prefix("http://")
         .filter(|_| allow_loopback_http)
     {
-        let host = authority(r);
-        let hostname = if host.starts_with('[') {
-            host.split(']')
-                .next()
-                .map(|h| format!("{h}]"))
-                .unwrap_or_default()
-        } else {
-            host.split(':').next().unwrap_or("").to_string()
-        };
-        if !["localhost", "127.0.0.1", "[::1]"].contains(&hostname.as_str()) {
-            return bad();
-        }
-        r
+        ["localhost", "127.0.0.1", "[::1]"]
+            .iter()
+            .any(|h| rest.strip_prefix(h).is_some_and(|r| tail(r, false)))
     } else {
-        return bad();
+        false
     };
-    let auth = authority(rest);
-    if auth.is_empty()
-        || auth.contains('@')
-        || value.contains('#')
-        || (value.contains('?') && !allow_query)
-    {
-        return bad();
-    }
-    if auth.chars().any(|c| c.is_whitespace() || c.is_control())
-        || value.chars().any(char::is_control)
-    {
-        return bad();
-    }
-    let host = if auth.starts_with('[') {
-        auth.split(']').next().unwrap_or("")
+    if ok {
+        Ok(())
     } else {
-        auth.split(':').next().unwrap_or("")
-    };
-    if host.is_empty() || host == "[" {
-        return bad();
+        Err(format!(
+            "must be an https URL without userinfo, query or fragment: {:?}",
+            value.chars().take(80).collect::<String>()
+        ))
     }
-    Ok(())
 }
 
-fn authority(rest: &str) -> &str {
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    &rest[..end]
+/// Length of a valid host at the start of `s` (0 if none), and the rest.
+fn host(s: &str) -> (usize, &str) {
+    let b = s.as_bytes();
+    if b.first() == Some(&b'[') {
+        let end = b.iter().position(|&c| c == b']');
+        return match end {
+            Some(e)
+                if e > 1
+                    && b[1..e]
+                        .iter()
+                        .all(|c| c.is_ascii_hexdigit() || *c == b':' || *c == b'.') =>
+            {
+                (e + 1, &s[e + 1..])
+            }
+            _ => (0, s),
+        };
+    }
+    let end = b
+        .iter()
+        .position(|c| !(c.is_ascii_alphanumeric() || *c == b'-' || *c == b'.'))
+        .unwrap_or(b.len());
+    let h = &s[..end];
+    let labels_ok = !h.is_empty()
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        });
+    if labels_ok {
+        (end, &s[end..])
+    } else {
+        (0, s)
+    }
+}
+
+fn pchar_run(s: &[u8], extra: &[u8]) -> usize {
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@".contains(&c) || extra.contains(&c) {
+            i += 1;
+        } else if c == b'%'
+            && s.len() > i + 2
+            && s[i + 1].is_ascii_hexdigit()
+            && s[i + 2].is_ascii_hexdigit()
+        {
+            i += 3;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// `[ ":" port ] path [ query ]` must consume everything.
+fn tail(s: &str, allow_query: bool) -> bool {
+    let mut b = s.as_bytes();
+    if b.first() == Some(&b':') {
+        let digits = b[1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 || digits > 5 {
+            return false;
+        }
+        let port: u32 = s[1..1 + digits].parse().unwrap_or(u32::MAX);
+        if port > 65535 {
+            return false;
+        }
+        b = &b[1 + digits..];
+    }
+    while b.first() == Some(&b'/') {
+        b = &b[1 + pchar_run(&b[1..], b"")..];
+    }
+    if allow_query && b.first() == Some(&b'?') {
+        b = &b[1 + pchar_run(&b[1..], b"/?")..];
+    }
+    b.is_empty()
 }
 
 pub(crate) fn check_unambiguous(regs: &[Registration]) -> Result<(), ConfigError> {

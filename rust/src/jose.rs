@@ -183,11 +183,19 @@ impl PublicKey {
                     (KeyMaterial::Ed25519(member(j, "x", Some(32))?), &["EdDSA"])
                 }
                 Some("RSA") => {
-                    let n = member(j, "n", None)?;
+                    // Read n and e by value: drop leading zero bytes (ring wants the minimal encoding).
+                    let strip = |v: Vec<u8>| -> Vec<u8> {
+                        let i = v
+                            .iter()
+                            .position(|b| *b != 0)
+                            .unwrap_or(v.len().saturating_sub(1));
+                        v[i..].to_vec()
+                    };
+                    let n = strip(member(j, "n", None)?);
                     if bit_length(&n) < 2048 {
                         return Err("RSA keys must be at least 2048 bits".into());
                     }
-                    let e = member(j, "e", None)?;
+                    let e = strip(member(j, "e", None)?);
                     (KeyMaterial::Rsa { n, e }, &["RS256", "PS256"])
                 }
                 _ => return Err("unsupported kty".into()),

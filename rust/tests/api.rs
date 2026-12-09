@@ -192,3 +192,38 @@ async fn redis_store() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_changed_registration_is_validated_again() {
+    let key = SigningKey::generate("ES256", Some("k1")).unwrap();
+    let mut r = Registration::from_json(&json!({
+        "id": "acme", "issuer": WIP, "jwks": {"keys": [key.public_jwk()]},
+        "policy": {"subject_prefix": "agent/"}
+    }))
+    .unwrap();
+    r.policy = Some(Policy {
+        scopes: Some(vec!["read".into()]),
+        ..Default::default()
+    });
+    let e = Verifier::builder(VerifierConfig::new(AS))
+        .registration(r)
+        .build()
+        .unwrap_err();
+    assert_eq!(e.code, ConfigErrorCode::PolicyIssuerOnly);
+    let mut ct = Registration::from_json(&json!({"id": "ct", "profile": "claude_tag",
+        "tenant": {"claim": "tenant", "value": "org_1"}, "policy": {"scopes": ["x"]}}))
+    .unwrap();
+    assert!(Verifier::builder(VerifierConfig::new(AS))
+        .registration(ct.clone())
+        .build()
+        .is_ok());
+    ct.keys = Some(KeySourceConfig::JwksUri("https://evil.example/jwks".into()));
+    assert_eq!(
+        Verifier::builder(VerifierConfig::new(AS))
+            .registration(ct)
+            .build()
+            .unwrap_err()
+            .code,
+        ConfigErrorCode::PolicyInvalid
+    );
+}

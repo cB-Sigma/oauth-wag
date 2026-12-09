@@ -83,15 +83,49 @@ impl VerifierConfig {
 
     /// Build from the JSON shape of the test vectors.
     pub fn from_json(v: &Value) -> Result<Self, ConfigError> {
+        let o = v
+            .as_object()
+            .ok_or_else(|| ConfigError::new(C::VerifierInvalid, "verifier must be an object"))?;
+        const KNOWN: &[&str] = &[
+            "issuer",
+            "token_endpoint",
+            "clock_skew",
+            "max_lifetime",
+            "require_resource",
+            "key_cache_ttl",
+            "key_refetch_interval",
+        ];
+        if let Some(k) = o.keys().find(|k| !KNOWN.contains(&k.as_str())) {
+            return Err(ConfigError::new(
+                C::VerifierInvalid,
+                format!("unknown verifier field {k}"),
+            ));
+        }
+        if let Some(k) = o
+            .iter()
+            .find(|(k, v)| v.is_null() && k.as_str() != "token_endpoint")
+            .map(|(k, _)| k)
+        {
+            return Err(ConfigError::new(
+                C::VerifierInvalid,
+                format!("{k} must not be null"),
+            ));
+        }
         let issuer = v
             .get("issuer")
             .and_then(Value::as_str)
             .ok_or_else(|| ConfigError::new(C::IssuerInvalid, "issuer is required"))?;
         let mut c = VerifierConfig::new(issuer);
-        c.token_endpoint = v
-            .get("token_endpoint")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        c.token_endpoint = match v.get("token_endpoint") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(_) => {
+                return Err(ConfigError::new(
+                    C::IssuerInvalid,
+                    "token_endpoint must be a string",
+                ))
+            }
+        };
         let int = |k: &str, d: i64| -> Result<i64, ConfigError> {
             match v.get(k) {
                 None => Ok(d),
@@ -104,10 +138,16 @@ impl VerifierConfig {
         c.max_lifetime = int("max_lifetime", 300)?;
         c.key_cache_ttl = int("key_cache_ttl", 300)?;
         c.key_refetch_interval = int("key_refetch_interval", 30)?;
-        c.require_resource = v
-            .get("require_resource")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        c.require_resource = match v.get("require_resource") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(ConfigError::new(
+                    C::VerifierInvalid,
+                    "require_resource must be a boolean",
+                ))
+            }
+        };
         Ok(c)
     }
 }
