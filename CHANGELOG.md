@@ -4,6 +4,15 @@ Each `## X.Y.Z` section is the top of that version's GitHub release notes: the r
 
 ## Unreleased
 
+ID-JAG and CIMD in all four languages:
+
+* `oauth_wag.idjag` and `github.com/cB-Sigma/oauth-wag/go/idjag`: accept Identity Assertion JWT Authorization Grants (draft-ietf-oauth-identity-assertion-authz-grant-06) at a resource authorization server, with `check`/`consume`/`verify`, typ-only dispatch between WAG and ID-JAG, a test signer and metadata profiles. Contract: [docs/design-idjag.md](docs/design-idjag.md).
+* `oauth_wag.cimd` and `.../go/cimd`: OAuth Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document-03): client_id URL checks, an SSRF-safe fetcher (every resolved address checked, then pinned; no redirects; size cap; hard deadline), document validation, caching, and `private_key_jwt` client authentication. Contract: [docs/design-cimd.md](docs/design-cimd.md).
+* TypeScript `oauth-wag/idjag` and `oauth-wag/cimd` (the safe fetcher is Node-only; Deno, Bun and edge runtimes inject a fetcher), Rust `oauth_wag::idjag` and `oauth_wag::cimd` (the safe fetcher behind the `reqwest` feature).
+* Shared vectors `spec/vectors/idjag.json` and `cimd.json`.
+* Breaking: CIMD client authentication returns the client id together with whether it authenticated (Python `ClientAuthentication`, Go `cimd.Client`); Rust `Actor` is non-exhaustive with a `Client` variant and `WagError` fields are private.
+* Go: new `metadata` package; WAG behaviour unchanged.
+
 Go: a key carrying the registered `x5t#S256` member was skipped (the member list spelled it `x5t#s256`, so the exact-name check treated it as a case variant); such keys are usable again. `verifySignature` also checks that the key fits the algorithm.
 
 Vectors: `key-with-x5t-s256` and `jwks-duplicate-member-last-wins` (300 cases). The Python test harness now serves raw `body` responses, which it had been ignoring.
