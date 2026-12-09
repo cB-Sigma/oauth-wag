@@ -107,8 +107,10 @@ class IdJagPolicy:
 
     Args:
         clients: allowed ``client_id`` values (exact); None = any authenticated client.
-        subjects / subject_prefix / claims: restrict which users, as in WAG.
-        scopes: allowed scopes; granted scopes are intersected with it. None = no restriction.
+        subjects / subject_prefix / claims: restrict which users, as in WAG. ``claims``
+            may name ``email`` only with ``trust_email``, ``aud_sub`` only with
+            ``trust_aud_sub``, and never ``email_verified``; no list may be empty.
+        scopes: allowed scopes (non-empty); granted scopes are intersected with it. None = no restriction.
         default_scope: granted when the grant has no ``scope`` claim (within ``scopes``).
     """
 
@@ -136,7 +138,7 @@ class IdJagPolicy:
         for name in ("clients", "subjects", "scopes"):
             v = getattr(self, name)
             out[name] = None if v is None else str_list(v, f"policy {name}")
-        for name in ("clients", "subjects"):
+        for name in ("clients", "subjects", "scopes"):
             if out[name] is not None and not out[name]:
                 raise ConfigError("policy_invalid", f"policy {name} must not be empty (omit it instead)")
         for name in ("subject_prefix", "default_scope"):
@@ -152,7 +154,11 @@ class IdJagPolicy:
             for k, v in self.claims.items():
                 if not isinstance(k, str):
                     raise ConfigError("policy_invalid", "policy claim names must be strings")
+                if k == "email_verified":
+                    raise ConfigError("policy_invalid", "policy claims cannot name email_verified (a boolean)")
                 claims[k] = str_list(v, f"policy claims[{k!r}]")
+                if not claims[k]:
+                    raise ConfigError("policy_invalid", f"policy claims[{k!r}] must not be empty")
         out["claims"] = claims
         if self.default_scope and out["scopes"] is not None:
             allowed = set(out["scopes"])
@@ -260,7 +266,6 @@ class IdJagRegistration:
         policy = self.policy.validated()
         for claim, trusted, flag in (
             ("email", self.trust_email, "trust_email"),
-            ("email_verified", self.trust_email, "trust_email"),
             ("aud_sub", self.trust_aud_sub, "trust_aud_sub"),
         ):
             if policy.claims is not None and claim in policy.claims and not trusted:

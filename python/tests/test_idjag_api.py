@@ -112,6 +112,9 @@ def test_config_checks_verifier_before_registrations() -> None:
         ({"discovery": "saml"}, "keys_missing"),
         ({"policy": {"claims": {"email": ["p@corp.example"]}}}, "policy_invalid"),
         ({"policy": {"claims": {"email_verified": ["true"]}}}, "policy_invalid"),
+        ({"policy": {"claims": {"email_verified": ["true"]}}, "trust_email": True}, "policy_invalid"),
+        ({"policy": {"scopes": []}}, "policy_invalid"),
+        ({"policy": {"claims": {"groups": []}}}, "policy_invalid"),
         ({"policy": {"claims": {"aud_sub": ["x"]}}, "trust_email": True}, "policy_invalid"),
         ({"algorithms": ["none"]}, "alg_forbidden"),
     ],
@@ -193,3 +196,21 @@ def test_dispatch_and_signer_details() -> None:
         grant(claims={"aud_tenant": "x"})
     with pytest.raises(SignError):
         grant(audience=[AS, MCP])
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_consume_rechecks_expiry_without_single_use(mode: str) -> None:
+    reg = IdJagRegistration(id="corp", issuer=IDP, jwks={"keys": [KEY.public_jwk()]}, policy=IdJagPolicy())
+    v = IdJagVerifier(issuer=AS, resources=[MCP], registrations=[reg], single_use=False)
+    g = v.check(grant(ttl=60), client_id=CLIENT, now=1000)  # exp 1060, skew 30
+    with pytest.raises(WagError) as info:
+        if mode == "sync":
+            v.consume(g, now=1090)
+        else:
+            asyncio.run(v.aconsume(g, now=1090))
+    assert info.value.reason == "expired"
+    for _ in range(2):  # not single use: consuming twice in time is fine
+        if mode == "sync":
+            v.consume(g, now=1089)
+        else:
+            asyncio.run(v.aconsume(g, now=1089))

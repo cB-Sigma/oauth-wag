@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 
+	"github.com/cB-Sigma/oauth-wag/go/config"
 	"github.com/cB-Sigma/oauth-wag/go/idjag"
 	"github.com/cB-Sigma/oauth-wag/go/replay"
 	"github.com/cB-Sigma/oauth-wag/go/wag"
@@ -209,5 +211,25 @@ func TestDispatchSigned(t *testing.T) {
 	}
 	if got := idjag.Dispatch("x.y"); got != "none" {
 		t.Fatal(got)
+	}
+}
+
+func TestPolicyRound3Rules(t *testing.T) {
+	pk, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	src, _ := keys.NewStatic(mustJWKS(t, jose.JSONWebKey{Key: pk, KeyID: "k1", Algorithm: "ES256"}))
+	cases := map[string]idjag.Registration{
+		"email_verified trusted": {TrustEmail: true, Policy: &idjag.Policy{Claims: map[string][]string{"email_verified": {"true"}}}},
+		"empty scopes":           {Policy: &idjag.Policy{Scopes: []string{}}},
+		"empty claim list":       {Policy: &idjag.Policy{Claims: map[string][]string{"groups": {}}}},
+		"nil claim list":         {Policy: &idjag.Policy{Claims: map[string][]string{"groups": nil}}},
+	}
+	for name, reg := range cases {
+		reg.ID, reg.Issuer, reg.Keys = "corp", idp, src
+		_, err := idjag.New(idjag.Options{Issuer: as, Resources: []string{res}, DisableReplay: true,
+			ClockSkew: 30 * time.Second, MaxLifetime: 300 * time.Second}, []idjag.Registration{reg})
+		var ce *config.Error
+		if !errors.As(err, &ce) || ce.Code != "policy_invalid" {
+			t.Errorf("%s: %v; want policy_invalid", name, err)
+		}
 	}
 }

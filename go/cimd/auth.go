@@ -44,10 +44,12 @@ type AuthOptions struct {
 	HTTPClient *http.Client
 	// Now overrides the clock (tests).
 	Now func() time.Time
-	// KeyCacheTTL and KeyRefetchInterval cache jwks_uri key sets as WAG key
-	// sources do (defaults 300 s and 30 s).
-	KeyCacheTTL, KeyRefetchInterval time.Duration
-	// MaxClients bounds the number of cached jwks_uri key sets (default 10000).
+	// KeyRefetchInterval rate-limits jwks_uri fetches per key set, also
+	// for an unknown kid (default 30 s). Fetched key sets are cached for
+	// CacheTTL of the response (min_cache_ttl..max_cache_ttl).
+	KeyRefetchInterval time.Duration
+	// MaxClients bounds the number of cached jwks_uri key sets (default
+	// the settings' MaxEntries); the oldest is evicted first.
 	MaxClients int
 }
 
@@ -59,7 +61,7 @@ type Authenticator struct {
 	opt    AuthOptions
 
 	mu      sync.Mutex
-	sources map[[2]string]*keys.Remote
+	sources *boundedMap[[2]string, *remoteKeys]
 }
 
 // NewAuthenticator validates a copy of the settings. replay is the
@@ -80,26 +82,36 @@ func NewAuthenticator(s *Settings, replay wag.ReplayCache, opt AuthOptions) (*Au
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	if opt.KeyCacheTTL <= 0 {
-		opt.KeyCacheTTL = 300 * time.Second
-	}
 	if opt.KeyRefetchInterval <= 0 {
 		opt.KeyRefetchInterval = 30 * time.Second
 	}
 	if opt.MaxClients <= 0 {
-		opt.MaxClients = 10000
+		opt.MaxClients = vs.MaxEntries
 	}
-	return &Authenticator{s: vs, replay: replay, opt: opt, sources: map[[2]string]*keys.Remote{}}, nil
+	return &Authenticator{s: vs, replay: replay, opt: opt,
+		sources: newBoundedMap[[2]string, *remoteKeys](opt.MaxClients)}, nil
+}
+
+// Client is the result of client authentication.
+type Client struct {
+	// ClientID is the document's client_id.
+	ClientID string
+	// Authenticated is true only when a credential was verified
+	// (private_key_jwt); a "none" client is identified, not authenticated.
+	// Pass ClientID to an ID-JAG verifier (idjag.Request.ClientID) only when
+	// Authenticated is true; otherwise pass nil, so a public client
+	// presenting an ID-JAG is refused with client_auth_required.
+	Authenticated bool
 }
 
 // AuthenticateClient is a one-off Authenticator.Authenticate (jwks_uri keys
 // are not cached across calls). Pass a shared replay store: assertions are
 // single use only within one store.
 func AuthenticateClient(ctx context.Context, form url.Values, authorization bool, md *Metadata, s *Settings,
-	replay wag.ReplayCache, opt AuthOptions) (string, error) {
+	replay wag.ReplayCache, opt AuthOptions) (Client, error) {
 	a, err := NewAuthenticator(s, replay, opt)
 	if err != nil {
-		return "", err
+		return Client{}, err
 	}
 	return a.Authenticate(ctx, form, authorization, md)
 }
@@ -117,14 +129,23 @@ func one(form url.Values, name string) (string, bool, error) {
 }
 
 // Authenticate authenticates a token request's client against its
-// validated metadata and returns the authenticated client_id. form holds the
+// validated metadata and returns its client_id, with Authenticated true only
+// for private_key_jwt. form holds the
 // decoded form parameters (client_id, client_assertion_type,
 // client_assertion, client_secret); authorization says whether an
 // Authorization header was sent. Failures are *wag.Error: invalid_client
 // (client_auth_unexpected, client_id_mismatch, client_assertion_invalid,
 // client_assertion_replay), or temporarily_unavailable (keys_unavailable,
 // replay_unavailable).
-func (a *Authenticator) Authenticate(ctx context.Context, form url.Values, authorization bool, md *Metadata) (string, error) {
+func (a *Authenticator) Authenticate(ctx context.Context, form url.Values, authorization bool, md *Metadata) (Client, error) {
+	id, err := a.authenticate(ctx, form, authorization, md)
+	if err != nil {
+		return Client{}, err
+	}
+	return Client{ClientID: id, Authenticated: md.AuthMethod == AuthPrivateKeyJWT}, nil
+}
+
+func (a *Authenticator) authenticate(ctx context.Context, form url.Values, authorization bool, md *Metadata) (string, error) {
 	if md == nil {
 		return "", errors.New("cimd: Authenticate called without metadata")
 	}
@@ -274,23 +295,17 @@ func (a *Authenticator) source(md *Metadata) (keys.Source, error) {
 		}
 		return st, nil
 	}
+	if err := wag.CheckURL(md.JWKSURI, a.s.AllowLoopback, true); err != nil {
+		return nil, refuse(ReasonClientAssertionInvalid, "the client's jwks_uri cannot be used")
+	}
 	k := [2]string{md.ClientID, md.JWKSURI}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if src, ok := a.sources[k]; ok {
+	if src, ok := a.sources.get(k); ok {
 		return src, nil
 	}
-	src, err := keys.NewRemote(keys.RemoteOptions{JWKSURI: md.JWKSURI, HTTPClient: a.opt.HTTPClient, Now: a.opt.Now,
-		RefreshInterval: a.opt.KeyCacheTTL, MinRefetchInterval: a.opt.KeyRefetchInterval, AllowHTTP: a.s.AllowLoopback})
-	if err != nil {
-		return nil, refuse(ReasonClientAssertionInvalid, "the client's jwks_uri cannot be used")
-	}
-	for len(a.sources) >= a.opt.MaxClients {
-		for old := range a.sources {
-			delete(a.sources, old)
-			break
-		}
-	}
-	a.sources[k] = src
+	src := &remoteKeys{uri: md.JWKSURI, s: a.s, client: a.opt.HTTPClient, now: a.opt.Now,
+		refetch: a.opt.KeyRefetchInterval}
+	a.sources.put(k, src)
 	return src, nil
 }

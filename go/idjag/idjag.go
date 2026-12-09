@@ -8,7 +8,8 @@
 // server". The client presents it at the token endpoint with client
 // authentication (grant_type jwt-bearer). The token endpoint authenticates the
 // client itself (its own client store, or the cimd package) and passes the
-// authenticated client_id in the Request:
+// authenticated client_id in the Request; a public client (a CIMD "none"
+// client, cimd.Client.Authenticated false) is not authenticated and gets nil:
 //
 //	v, err := idjag.FromConfig(verifierJSON, registrationsJSON, config.Options{Replay: store})
 //	res, err := v.Verify(ctx, assertion, idjag.Request{ClientID: &clientID, Resource: resource, Scope: scope})
@@ -26,7 +27,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,10 +128,12 @@ type Policy struct {
 	// SubjectPrefix, if non-empty, must prefix sub.
 	SubjectPrefix string
 	// Claims maps a claim name to allowed strings; an array claim matches if
-	// any element is allowed.
+	// any element is allowed. Every list must be non-empty, and
+	// email_verified can never be named (email needs TrustEmail, aud_sub
+	// TrustAudSub).
 	Claims map[string][]string
 	// Scopes that may be granted; granted scopes are intersected with it.
-	// Nil: no restriction (the grant's scopes as issued).
+	// Nil: no restriction (the grant's scopes as issued). Must not be empty.
 	Scopes []string
 	// DefaultScope is granted when the grant has no scope claim; it must be
 	// within Scopes when Scopes is set.
@@ -141,6 +146,17 @@ func (p *Policy) validate() error {
 	}
 	if p.Subjects != nil && len(p.Subjects) == 0 {
 		return errors.New("policy subjects must not be empty (leave it nil instead)")
+	}
+	if p.Scopes != nil && len(p.Scopes) == 0 {
+		return errors.New("policy scopes must not be empty (leave it nil instead)")
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Claims)) {
+		if name == "email_verified" {
+			return errors.New("policy claims cannot name email_verified (a boolean; claim values match strings only)")
+		}
+		if len(p.Claims[name]) == 0 {
+			return fmt.Errorf("policy claim %s must list at least one value", name)
+		}
 	}
 	if p.Scopes != nil {
 		for _, s := range wag.SplitScope(p.DefaultScope) {
@@ -248,7 +264,7 @@ func (r *Registration) validate() error {
 		return cfgErr("policy_invalid", "registration %s: %v", id, err)
 	}
 	for name := range r.Policy.Claims {
-		if ((name == "email" || name == "email_verified") && !r.TrustEmail) || (name == "aud_sub" && !r.TrustAudSub) {
+		if (name == "email" && !r.TrustEmail) || (name == "aud_sub" && !r.TrustAudSub) {
 			return cfgErr("policy_invalid", "registration %s: policy claims may use %s only when the registration trusts it", id, name)
 		}
 	}
@@ -373,6 +389,8 @@ type Request struct {
 	// ClientID is the authenticated client, or nil when the request carried
 	// no client authentication (refused: client_auth_required). This package
 	// never authenticates clients; the token endpoint (or package cimd) does.
+	// A CIMD client with method "none" is not authenticated: pass nil
+	// (cimd.Client.Authenticated is false).
 	ClientID *string
 	// Resource is the RFC 8707 resource parameter ("" if absent).
 	Resource string

@@ -57,7 +57,7 @@ _opener = urllib.request.build_opener(_NoRedirect())
 
 def _fetch_blocking(url: str, deadline: float) -> HttpResponse:
     req = urllib.request.Request(  # noqa: S310 - https only, checked by the caller
-        url, headers={"Accept": "application/json", "User-Agent": "oauth-wag"}
+        url, headers={"Accept": "application/json", "Accept-Encoding": "identity", "User-Agent": "oauth-wag"}
     )
     try:
         with _opener.open(req, timeout=FETCH_TIMEOUT) as resp:

@@ -21,7 +21,8 @@ type ResolverOptions struct {
 	HTTPClient *http.Client
 	// Now overrides the clock (tests).
 	Now func() time.Time
-	// MaxEntries bounds the cache (default 10000).
+	// MaxEntries, if positive, overrides the settings' MaxEntries: the
+	// bound on cached documents and, separately, on remembered failures.
 	MaxEntries int
 }
 
@@ -39,7 +40,9 @@ type ResolverOptions struct {
 //     validation reason;
 //   - concurrent resolutions of one client_id share one fetch, and after a
 //     failed fetch that client_id is not fetched again for MinFetchInterval:
-//     requests in between get the same refusal.
+//     requests in between get the same refusal;
+//   - at most MaxEntries documents and MaxEntries failures are kept, the
+//     oldest evicted first in O(1).
 type Resolver struct {
 	s       *Settings
 	client  *http.Client
@@ -48,8 +51,8 @@ type Resolver struct {
 	flights singleflight.Group
 
 	mu       sync.Mutex
-	cache    map[string]*entry
-	failures map[string]*failure
+	cache    *boundedMap[string, *entry]
+	failures *boundedMap[string, *failure]
 }
 
 type entry struct {
@@ -70,17 +73,18 @@ func NewResolver(s *Settings, opt ResolverOptions) (*Resolver, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Resolver{s: vs, client: opt.HTTPClient, now: opt.Now, max: opt.MaxEntries,
-		cache: map[string]*entry{}, failures: map[string]*failure{}}
+	r := &Resolver{s: vs, client: opt.HTTPClient, now: opt.Now, max: vs.MaxEntries}
+	if opt.MaxEntries > 0 {
+		r.max = opt.MaxEntries
+	}
+	r.cache = newBoundedMap[string, *entry](r.max)
+	r.failures = newBoundedMap[string, *failure](r.max)
 	if r.client == nil {
 		r.client = NewSafeHTTPClient(FetchOptions{MaxBytes: vs.MaxDocumentBytes, Timeout: vs.FetchTimeout,
 			AllowLoopback: vs.AllowLoopback})
 	}
 	if r.now == nil {
 		r.now = time.Now
-	}
-	if r.max <= 0 {
-		r.max = 10000
 	}
 	return r, nil
 }
@@ -92,8 +96,8 @@ func (r *Resolver) Settings() Settings { return *r.s }
 func (r *Resolver) Invalidate(clientID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.cache, clientID)
-	delete(r.failures, clientID)
+	r.cache.remove(clientID)
+	r.failures.remove(clientID)
 }
 
 // Resolve returns the validated metadata for clientID. Failures are *wag.Error.
@@ -127,11 +131,16 @@ func (r *Resolver) Resolve(ctx context.Context, clientID string) (*Metadata, err
 func (r *Resolver) lookup(clientID string, now time.Time) (*Metadata, error, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e := r.cache[clientID]
+	e, _ := r.cache.get(clientID)
 	if e != nil && now.Before(e.freshUntil) {
 		return e.md, nil, true
 	}
-	if f := r.failures[clientID]; f != nil && now.Sub(f.at) < r.s.MinFetchInterval {
+	f, _ := r.failures.get(clientID)
+	if f != nil && now.Sub(f.at) >= r.s.MinFetchInterval {
+		r.failures.remove(clientID) // expired: forget it now
+		f = nil
+	}
+	if f != nil {
 		if f.transient && e != nil && now.Before(e.fetchedAt.Add(r.s.MaxCacheTTL)) {
 			return e.md, nil, true
 		}
@@ -154,8 +163,8 @@ func (r *Resolver) fetch(ctx context.Context, clientID string, now time.Time) (*
 			defer r.mu.Unlock()
 			e := refuse(ReasonClientMetadataUnavailable, "the client metadata document could not be fetched; retry later")
 			e.Err = err
-			r.failures[clientID] = &failure{err: e, transient: true, at: now}
-			if st := r.cache[clientID]; st != nil && now.Before(st.fetchedAt.Add(r.s.MaxCacheTTL)) {
+			r.failures.put(clientID, &failure{err: e, transient: true, at: now})
+			if st, _ := r.cache.get(clientID); st != nil && now.Before(st.fetchedAt.Add(r.s.MaxCacheTTL)) {
 				return st.md, nil
 			}
 			return nil, e
@@ -170,50 +179,29 @@ func (r *Resolver) fetch(ctx context.Context, clientID string, now time.Time) (*
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.failures, clientID)
-	r.cache[clientID] = &entry{md: md, fetchedAt: now, freshUntil: now.Add(CacheTTL(header, r.s))}
-	r.evict(now)
+	r.failures.remove(clientID)
+	r.cache.put(clientID, &entry{md: md, fetchedAt: now, freshUntil: now.Add(CacheTTL(header, r.s))})
 	return md, nil
 }
 
 func (r *Resolver) terminal(clientID string, e *wag.Error, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.cache, clientID)
-	r.failures[clientID] = &failure{err: e, at: now}
-	r.evict(now)
+	r.cache.remove(clientID)
+	r.failures.put(clientID, &failure{err: e, at: now})
 	return e
 }
 
-// evict keeps the cache and failure record within bounds (mu held).
-func (r *Resolver) evict(now time.Time) {
-	if len(r.failures) > r.max {
-		for k, f := range r.failures {
-			if now.Sub(f.at) >= r.s.MinFetchInterval {
-				delete(r.failures, k)
-			}
-		}
-	}
-	for len(r.cache) > r.max {
-		oldest := ""
-		var at time.Time
-		for k, e := range r.cache {
-			if oldest == "" || e.fetchedAt.Before(at) {
-				oldest, at = k, e.fetchedAt
-			}
-		}
-		delete(r.cache, oldest)
-	}
-}
-
 // get performs the GET with the contract's rules, also when the client is
-// not the safe one: Accept, status 200, byte limit.
+// not the safe one: Accept, Accept-Encoding: identity, status 200, byte
+// limit on the bytes read.
 func (r *Resolver) get(ctx context.Context, u string) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrRefused, err)
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, nil, err

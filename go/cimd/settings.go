@@ -9,8 +9,14 @@
 //	resolver, _ := cimd.NewResolver(s, cimd.ResolverOptions{})
 //	auth, _ := cimd.NewAuthenticator(s, replayStore, cimd.AuthOptions{})
 //	md, err := resolver.Resolve(ctx, form.Get("client_id"))
-//	clientID, err := auth.Authenticate(ctx, form, r.Header.Get("Authorization") != "", md)
-//	// hand clientID to an idjag.Verifier (Request.ClientID)
+//	client, err := auth.Authenticate(ctx, form, r.Header.Get("Authorization") != "", md)
+//	// For an ID-JAG: pass the client_id only when it was authenticated
+//	// (private_key_jwt); a "none" client is not, and must be refused
+//	// (client_auth_required).
+//	req := idjag.Request{}
+//	if client.Authenticated {
+//		req.ClientID = &client.ClientID
+//	}
 //
 // Failures are *wag.Error with Code invalid_client (client_metadata_unavailable
 // has StatusCode 503 and is retryable), or temporarily_unavailable for
@@ -20,6 +26,7 @@ package cimd
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -61,12 +68,16 @@ type Settings struct {
 	// GrantTypes and ResponseTypes this server supports.
 	GrantTypes    []string
 	ResponseTypes []string
-	// MaxDocumentBytes bounds a metadata document.
+	// MaxDocumentBytes bounds a metadata document (1 to MaxDocumentBytesLimit).
 	MaxDocumentBytes int64
 	// FetchTimeout is a hard deadline for a whole fetch (0 < t <= 60 s).
 	FetchTimeout time.Duration
 	// MinCacheTTL and MaxCacheTTL bound how long a document is cached.
 	MinCacheTTL, MaxCacheTTL time.Duration
+	// MaxEntries bounds the resolver's state: at most this many cached
+	// documents and at most this many remembered failures (oldest evicted
+	// first), and as many cached jwks_uri key sets.
+	MaxEntries int
 	// MinFetchInterval: after a failed fetch, one client_id is not fetched
 	// again for this long (requests in between get the same refusal).
 	MinFetchInterval time.Duration
@@ -91,10 +102,14 @@ func DefaultSettings(issuer string) Settings {
 		MinCacheTTL:          300 * time.Second,
 		MaxCacheTTL:          86400 * time.Second,
 		MinFetchInterval:     10 * time.Second,
+		MaxEntries:           10000,
 		ClockSkew:            30 * time.Second,
 		MaxAssertionLifetime: 300 * time.Second,
 	}
 }
+
+// MaxDocumentBytesLimit is the largest accepted MaxDocumentBytes (1 MiB).
+const MaxDocumentBytesLimit = 1 << 20
 
 var (
 	hostLabel   = `[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?`
@@ -165,8 +180,10 @@ func (s *Settings) Validate() error {
 		return err
 	}
 	switch {
-	case s.MaxDocumentBytes < 1:
-		return cfgErr("verifier_invalid", "max_document_bytes must be at least 1")
+	case s.MaxDocumentBytes < 1 || s.MaxDocumentBytes > MaxDocumentBytesLimit:
+		return cfgErr("verifier_invalid", "max_document_bytes must be between 1 and %d", MaxDocumentBytesLimit)
+	case s.MaxEntries < 1:
+		return cfgErr("verifier_invalid", "max_entries must be at least 1")
 	case s.MinCacheTTL < time.Second || s.MaxCacheTTL < time.Second || s.MaxAssertionLifetime < time.Second:
 		return cfgErr("verifier_invalid", "min_cache_ttl, max_cache_ttl and max_assertion_lifetime must be at least 1 s")
 	case s.MinCacheTTL > s.MaxCacheTTL:
@@ -213,7 +230,7 @@ func ParseSettings(raw []byte) (*Settings, error) {
 	known := map[string]bool{"issuer": true, "token_endpoint": true, "trusted_identifiers": true,
 		"allowed_hosts": true, "allow_query": true, "auth_methods": true, "grant_types": true,
 		"response_types": true, "max_document_bytes": true, "fetch_timeout": true, "min_cache_ttl": true,
-		"max_cache_ttl": true, "min_fetch_interval": true, "clock_skew": true, "max_assertion_lifetime": true,
+		"max_cache_ttl": true, "min_fetch_interval": true, "max_entries": true, "clock_skew": true, "max_assertion_lifetime": true,
 		"allow_loopback": true}
 	for k, v := range m {
 		if !known[k] {
@@ -275,6 +292,13 @@ func ParseSettings(raw []byte) (*Settings, error) {
 			return nil, cfgErr("verifier_invalid", "max_document_bytes must be an integer")
 		}
 		s.MaxDocumentBytes = n
+	}
+	if v, ok := m["max_entries"]; ok {
+		n, ok := jsonconf.Integer(v)
+		if !ok || n < 1 || n > math.MaxInt32 {
+			return nil, cfgErr("verifier_invalid", "max_entries must be a positive integer")
+		}
+		s.MaxEntries = int(n)
 	}
 	if v, ok := m["fetch_timeout"]; ok {
 		f, ok := jsonconf.Number(v)

@@ -24,12 +24,14 @@ import asyncio
 import http.client
 import io
 import ipaddress
+import json
 import math
 import re
 import socket
 import ssl
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,7 +40,17 @@ from urllib.parse import urlsplit
 
 from ._config import _HOST, _PATH, _PCHAR, check_issuer_url
 from ._errors import CIMD_REASONS, ConfigError, WagError
-from ._jose import PRIVATE_MEMBERS, SUPPORTED_ALGS, JoseError, parse_compact, parse_json_object, verify_signature
+from ._jose import (
+    PRIVATE_MEMBERS,
+    SUPPORTED_ALGS,
+    JoseError,
+    PublicKey,
+    clip,
+    parse_compact,
+    parse_json_object,
+    parse_jwks,
+    verify_signature,
+)
 from ._keys import MAX_DOCUMENT_BYTES, AsyncFetcher, Fetcher, HttpResponse, KeySource, run_with_deadline
 from ._verify import MAX_CLOCK_SKEW, _is_num, _norm_typ, ainsert_replay, default_replay_store, insert_replay
 from .replay import AsyncReplayStore, ReplayStore, netstring_digest
@@ -96,13 +108,21 @@ class CimdSettings:
     min_cache_ttl: int = 300
     max_cache_ttl: int = 86400
     min_fetch_interval: float = 10
+    max_entries: int = 10000
     clock_skew: int = 30
     max_assertion_lifetime: int = 300
     allow_loopback: bool = False
 
     def __post_init__(self) -> None:
         put = object.__setattr__
-        for name in ("max_document_bytes", "min_cache_ttl", "max_cache_ttl", "clock_skew", "max_assertion_lifetime"):
+        for name in (
+            "max_document_bytes",
+            "min_cache_ttl",
+            "max_cache_ttl",
+            "max_entries",
+            "clock_skew",
+            "max_assertion_lifetime",
+        ):
             v = getattr(self, name)
             if isinstance(v, float) and v.is_integer() and abs(v) < 9e15:
                 put(self, name, int(v))
@@ -144,10 +164,12 @@ class CimdSettings:
         for name in ("allow_query", "allow_loopback"):
             if not isinstance(getattr(self, name), bool):
                 raise ConfigError("verifier_invalid", f"{name} must be a boolean")
-        for name in ("max_document_bytes", "min_cache_ttl", "max_cache_ttl", "max_assertion_lifetime"):
+        for name in ("max_document_bytes", "min_cache_ttl", "max_cache_ttl", "max_entries", "max_assertion_lifetime"):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 1:
                 raise ConfigError("verifier_invalid", f"{name} must be an integer of at least 1")
+        if self.max_document_bytes > MAX_DOCUMENT_BYTES:
+            raise ConfigError("verifier_invalid", f"max_document_bytes must not exceed {MAX_DOCUMENT_BYTES}")
         mfi = self.min_fetch_interval
         if isinstance(mfi, bool) or not isinstance(mfi, (int, float)) or not (0 <= mfi <= 86400):
             raise ConfigError("verifier_invalid", "min_fetch_interval must be a number of seconds in [0, 86400]")
@@ -550,16 +572,155 @@ class _ClientKeys:
     discovery: None = None
 
 
+class _JwksUriKeys:
+    """One client's ``jwks_uri`` key set (design-cimd.md section 8 step 5).
+
+    * cached for :func:`cache_ttl` seconds of the response's headers;
+    * an unknown ``kid`` triggers a refetch; every fetch *attempt* starts a
+      ``refetch_interval`` during which no other attempt is made;
+    * a terminal failure (status other than 200 and 5xx, an invalid set, a set with
+      no usable key, a refused or unclassifiable fetch) drops the cached keys at once:
+      ``client_assertion_invalid``, so a client can revoke its keys;
+    * a transient failure (see :func:`_is_transient`, or 5xx) keeps serving the old
+      keys, but never longer than ``max_cache_ttl`` after the last successful fetch;
+      then ``keys_unavailable``.
+
+    Failures are raised as :class:`~oauth_wag.WagError`.
+    """
+
+    def __init__(self, client_id: str, jwks_uri: str, settings: CimdSettings, refetch_interval: float) -> None:
+        self.client_id = client_id
+        self.jwks_uri = jwks_uri
+        self.settings = settings
+        self.refetch_interval = refetch_interval
+        self._keys: list[PublicKey] | None = None
+        self._fetched_at = -math.inf  # last success
+        self._fresh_until = -math.inf
+        self._attempted_at: float | None = None  # last attempt
+        self._error: WagError | None = None  # the last failure, raised while there are no keys
+        self._lock = threading.Lock()
+        self._alocks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+    def _select(self, kid: str | None, alg: str) -> list[PublicKey] | None:
+        """Candidate keys, or None if the kid is unknown (a refetch may help)."""
+        keys = self._keys or []
+        if kid is None:
+            fit = [k for k in keys if k.fits(alg)]
+            return fit if len(fit) == 1 else []
+        named = [k for k in keys if k.kid == kid]
+        if not named:
+            return None
+        return [k for k in named if k.fits(alg)]
+
+    def _need_fetch(self, kid: str | None, alg: str, now: float) -> bool:
+        if self._attempted_at is not None and now - self._attempted_at < self.refetch_interval:
+            return False
+        if self._keys is None or now >= self._fresh_until:
+            return True
+        return self._select(kid, alg) is None  # fresh, but the kid is unknown
+
+    def _apply(self, outcome: HttpResponse | BaseException, now: float) -> WagError | None:
+        """Record one fetch attempt; returns its error, if any."""
+        self._attempted_at = now
+        if isinstance(outcome, BaseException):
+            what = f"fetching the client's jwks_uri failed ({type(outcome).__name__})"
+            if isinstance(outcome, FetchRefused):
+                what = f"the client's jwks_uri cannot be fetched: {outcome}"
+            return self._transient(what, now) if _is_transient(outcome) else self._terminal(what)
+        if outcome.status >= 500:
+            return self._transient(f"the client's jwks_uri returned HTTP {outcome.status}", now)
+        if outcome.status != 200:
+            return self._terminal(f"the client's jwks_uri returned HTTP {outcome.status}")
+        if len(outcome.body) > MAX_DOCUMENT_BYTES:
+            return self._terminal("the client's key set is too large")
+        try:
+            keys = parse_jwks(json.loads(outcome.body))
+        except ValueError:
+            return self._terminal("the client's jwks_uri did not return a JWK Set")
+        if not keys:
+            return self._terminal("the client's key set has no usable key")
+        self._keys, self._error = keys, None
+        self._fetched_at = now
+        self._fresh_until = now + cache_ttl(outcome.headers, self.settings)
+        return None
+
+    def _terminal(self, detail: str) -> WagError:
+        self._keys = None  # revoked or broken: the old keys are not used any more
+        self._fresh_until = -math.inf
+        self._error = _refuse("client_assertion_invalid", detail)
+        return self._error
+
+    def _transient(self, detail: str, now: float) -> WagError:
+        self._error = _refuse("keys_unavailable", f"cannot load the client's keys: {detail}")
+        self._age_out(now)
+        return self._error
+
+    def _age_out(self, now: float) -> None:
+        if self._keys is not None and now >= self._fetched_at + self.settings.max_cache_ttl:
+            self._keys = None
+            self._fresh_until = -math.inf
+            if self._error is None or self._error.reason != "keys_unavailable":
+                self._error = _refuse("keys_unavailable", "the client's cached keys are older than max_cache_ttl")
+
+    def _result(self, kid: str | None, alg: str, now: float, err: WagError | None) -> list[PublicKey]:
+        self._age_out(now)
+        if self._keys is None:
+            raise err or self._error or _refuse("keys_unavailable", "no successful fetch of the client's keys yet")
+        cands = self._select(kid, alg)
+        if cands is None and err is not None:
+            raise err
+        if not cands:
+            what = f"kid {clip(kid)}" if kid is not None else "exactly one key for this alg (no kid)"
+            raise _refuse("client_assertion_invalid", f"the client has no usable key matching {what}")
+        return cands
+
+    def keys_for(self, kid: str | None, alg: str, now: float, fetch: Fetcher) -> list[PublicKey]:
+        with self._lock:
+            err: WagError | None = None
+            if self._need_fetch(kid, alg, now):
+                try:
+                    outcome: HttpResponse | BaseException = fetch(self.jwks_uri)
+                except Exception as exc:
+                    outcome = exc
+                err = self._apply(outcome, now)
+            return self._result(kid, alg, now, err)
+
+    def _loop_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._alocks.get(loop)
+        if lock is None:
+            lock = self._alocks[loop] = asyncio.Lock()
+        return lock
+
+    async def akeys_for(self, kid: str | None, alg: str, now: float, fetch: AsyncFetcher) -> list[PublicKey]:
+        async with self._loop_lock():
+            err: WagError | None = None
+            if self._need_fetch(kid, alg, now):
+                try:
+                    outcome: HttpResponse | BaseException = await fetch(self.jwks_uri)
+                except Exception as exc:
+                    outcome = exc
+                err = self._apply(outcome, now)
+            return self._result(kid, alg, now, err)
+
+
 class ClientAuthenticator:
     """Authenticates CIMD clients (design-cimd.md section 8). Keys from ``jwks_uri`` are cached.
+
+    ``jwks_uri`` key sets are cached for :func:`cache_ttl` seconds and refetched for
+    an unknown ``kid``. A terminal fetch failure (status other than 200 and 5xx, an
+    invalid set or one with no usable key) drops the cached keys at once
+    (``client_assertion_invalid``); a transient one keeps the old keys at most
+    ``max_cache_ttl`` after the last successful fetch (then ``keys_unavailable``).
 
     Args:
         settings: this server's CIMD settings.
         fetcher / async_fetcher: GET functions for ``jwks_uri`` (default: :class:`SafeFetcher`).
         replay_store: single-use store for assertion ``jti`` values (in-memory by default).
         clock: returns the current Unix time.
-        key_cache_ttl / key_refetch_interval: ``jwks_uri`` caching, as WAG key sources.
-        max_clients: how many clients' ``jwks_uri`` key sets are cached.
+        key_refetch_interval: minimum seconds between fetch attempts of one ``jwks_uri``.
+        max_clients: how many clients' ``jwks_uri`` key sets are cached (default
+            ``settings.max_entries``).
     """
 
     def __init__(
@@ -570,9 +731,8 @@ class ClientAuthenticator:
         async_fetcher: AsyncFetcher | None = None,
         replay_store: ReplayStore | AsyncReplayStore | None = None,
         clock: Callable[[], float] = time.time,
-        key_cache_ttl: int = 300,
         key_refetch_interval: int = 30,
-        max_clients: int = 10000,
+        max_clients: int | None = None,
     ) -> None:
         self.settings = settings
         self.fetcher, self.async_fetcher = _fetchers(
@@ -584,8 +744,9 @@ class ClientAuthenticator:
         )
         self.replay_store = default_replay_store(replay_store)
         self.clock = clock
-        self._ttl, self._interval, self._max = key_cache_ttl, key_refetch_interval, max_clients
-        self._sources: OrderedDict[tuple[str, str], KeySource] = OrderedDict()
+        self._interval = key_refetch_interval
+        self._max = settings.max_entries if max_clients is None else max_clients
+        self._sources: OrderedDict[tuple[str, str], _JwksUriKeys] = OrderedDict()
         self._lock = threading.Lock()
 
     def authenticate(self, form: Mapping[str, Any], metadata: ClientMetadata, *, now: float | None = None) -> str:
@@ -639,14 +800,14 @@ class ClientAuthenticator:
             return _refuse("keys_unavailable", exc.detail)
         return _refuse("client_assertion_invalid", exc.detail)
 
-    def _source(self, metadata: ClientMetadata) -> KeySource:
+    def _source(self, metadata: ClientMetadata) -> KeySource | _JwksUriKeys:
         if metadata.jwks_uri is None:
             return KeySource(_ClientKeys(metadata.client_id, metadata.jwks or {"keys": []}, None), 1, 1)
         k = (metadata.client_id, metadata.jwks_uri)
         with self._lock:
             src = self._sources.get(k)
             if src is None:
-                src = KeySource(_ClientKeys(metadata.client_id, None, metadata.jwks_uri), self._ttl, self._interval)
+                src = _JwksUriKeys(metadata.client_id, metadata.jwks_uri, self.settings, self._interval)
                 self._sources[k] = src
                 while len(self._sources) > self._max:
                     self._sources.popitem(last=False)
@@ -772,6 +933,19 @@ class FetchRefused(Exception):
 Resolve = Callable[[str, int], Sequence[str]]
 
 
+def _is_transient(exc: BaseException) -> bool:
+    """Section 5: only connection refused/reset, temporary DNS failures and timeouts are transient.
+
+    Everything else is terminal: refusals, malformed HTTP, TLS (certificate) failures,
+    permanent DNS failures and errors that cannot be classified.
+    """
+    if isinstance(exc, (FetchRefused, ssl.SSLError)):
+        return False
+    if isinstance(exc, socket.gaierror):
+        return exc.errno == socket.EAI_AGAIN
+    return isinstance(exc, (TimeoutError, ConnectionError))  # RemoteDisconnected is a ConnectionResetError
+
+
 def system_resolve(host: str, port: int) -> list[str]:
     """Every address ``host`` resolves to (A and AAAA), via the system resolver."""
     infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -865,8 +1039,10 @@ class SafeFetcher:
     (loopback only with ``allow_loopback``, and a ``localhost`` name must then resolve
     only to loopback addresses), then connects only to a checked address (pinned: no
     second resolution), keeping TLS SNI and certificate verification against the host
-    name. Sends ``Accept: application/json``, no cookies or credentials, follows no
-    redirects (the 3xx status is returned) and reads at most ``max_bytes``.
+    name. Sends ``Accept: application/json`` and ``Accept-Encoding: identity``, no
+    cookies or credentials, follows no redirects (the 3xx status is returned) and reads
+    at most ``max_bytes`` from the network. Compressed bodies are never decoded: a
+    ``Content-Encoding`` response is returned as the raw bytes received.
 
     ``timeout`` is a hard deadline for the whole exchange: every socket operation is
     bounded by the time left, and when the deadline passes the waiting side shuts the
@@ -874,8 +1050,8 @@ class SafeFetcher:
     a blocked system DNS lookup cannot be interrupted; the caller still gets its
     TimeoutError on time.)
 
-    Raises :class:`FetchRefused` for terminal refusals (including malformed HTTP) and
-    OSError/TimeoutError for network failures. ``resolve`` and ``ssl_context`` are
+    Raises :class:`FetchRefused` for terminal refusals (including malformed HTTP),
+    ``ssl.SSLError`` for TLS failures and OSError/TimeoutError for network failures. ``resolve`` and ``ssl_context`` are
     injectable for tests.
     """
 
@@ -985,7 +1161,11 @@ class SafeFetcher:
         else:
             conn = http.client.HTTPConnection(host, port)
         conn.sock = _DeadlineSocket(sock, remaining)  # pinned: http.client never resolves or connects itself
-        conn.request("GET", target, headers={"Accept": "application/json", "User-Agent": "oauth-wag"})
+        conn.request(
+            "GET",
+            target,
+            headers={"Accept": "application/json", "Accept-Encoding": "identity", "User-Agent": "oauth-wag"},
+        )
         resp = conn.getresponse()
         headers: dict[str, str] = {}
         for k, v in resp.getheaders():
@@ -1106,11 +1286,14 @@ class Resolver:
     * after a failed fetch the ``client_id`` is not fetched again for
       ``min_fetch_interval`` seconds: requests in between fail with the same reason
       (or keep getting the stale document, below) without a fetch;
-    * a transient failure (network error, timeout, 5xx) while refreshing keeps serving
-      the cached document until ``max_cache_ttl`` after it was fetched;
+    * a transient failure (connection refused/reset, temporary DNS failure, timeout,
+      5xx) while refreshing keeps serving the cached document until ``max_cache_ttl``
+      after it was fetched;
     * otherwise transient failures are ``client_metadata_unavailable`` (HTTP 503) and
-      everything else (malformed HTTP included) ``client_metadata_invalid`` or a
-      document validation reason.
+      everything else (malformed HTTP, TLS failures, other statuses, unclassifiable
+      errors) ``client_metadata_invalid`` or a document validation reason;
+    * at most ``max_entries`` (default ``settings.max_entries``) cached documents and
+      as many remembered failures are kept, the oldest evicted first in O(1).
 
     The default fetcher is a :class:`SafeFetcher` configured from ``settings``.
     """
@@ -1122,7 +1305,7 @@ class Resolver:
         fetcher: Fetcher | None = None,
         async_fetcher: AsyncFetcher | None = None,
         clock: Callable[[], float] = time.time,
-        max_entries: int = 10000,
+        max_entries: int | None = None,
     ) -> None:
         self.settings = settings
         self.fetcher, self.async_fetcher = _fetchers(
@@ -1135,7 +1318,7 @@ class Resolver:
             ),
         )
         self.clock = clock
-        self.max_entries = max_entries
+        self.max_entries = settings.max_entries if max_entries is None else max_entries
         self._cache: OrderedDict[str, _Entry] = OrderedDict()
         self._failures: OrderedDict[str, _Failure] = OrderedDict()
         self._flights: dict[str, _Flight] = {}
@@ -1234,12 +1417,15 @@ class Resolver:
         self, client_id: str, outcome: HttpResponse | BaseException, stale: _Entry | None, now: float
     ) -> ClientMetadata:
         invalid = "client_metadata_invalid"
-        if isinstance(outcome, FetchRefused):
-            detail = f"the document cannot be fetched: {outcome}"
-            self._fail(client_id, now, invalid, detail, transient=False)
-            raise _refuse(invalid, detail)
-        if isinstance(outcome, http.client.HTTPException) and not isinstance(outcome, ConnectionError):
-            detail = f"the client's server sent a malformed HTTP response ({type(outcome).__name__})"
+        if isinstance(outcome, BaseException) and not _is_transient(outcome):
+            if isinstance(outcome, FetchRefused):
+                detail = f"the document cannot be fetched: {outcome}"
+            elif isinstance(outcome, http.client.HTTPException):
+                detail = f"the client's server sent a malformed HTTP response ({type(outcome).__name__})"
+            elif isinstance(outcome, ssl.SSLError):
+                detail = f"TLS with the client's server failed ({type(outcome).__name__})"
+            else:
+                detail = f"fetching the document failed ({type(outcome).__name__})"
             self._fail(client_id, now, invalid, detail, transient=False)
             raise _refuse(invalid, detail)
         transient: str | None = None

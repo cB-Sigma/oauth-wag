@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -34,30 +36,44 @@ type StatusError struct{ StatusCode int }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("cimd: HTTP status %d", e.StatusCode) }
 
-// IsTransient reports whether a fetch error may go away on retry: network
-// errors, timeouts and 5xx statuses. Refusals, oversized bodies, malformed
-// responses and other statuses are terminal.
+// IsTransient reports whether a fetch error may go away on retry
+// (docs/design-cimd.md section 5): only connection refused or reset, a
+// temporary DNS failure, a timeout, or a 5xx status. Everything else is
+// terminal: refusals, oversized bodies, malformed HTTP, TLS certificate
+// failures, other statuses and errors that cannot be classified.
 func IsTransient(err error) bool {
 	if err == nil {
 		return false
 	}
 	var se *StatusError
-	switch {
-	case errors.As(err, &se):
-		return se.StatusCode >= 500
-	case errors.Is(err, ErrRefused), errors.Is(err, ErrTooLarge), errors.Is(err, ErrMalformedResponse):
+	if errors.As(err, &se) {
+		return se.StatusCode >= 500 && se.StatusCode <= 599
+	}
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrTooLarge) || errors.Is(err, ErrMalformedResponse) {
 		return false
 	}
-	var pe textproto.ProtocolError
-	if errors.As(err, &pe) || strings.Contains(err.Error(), "malformed HTTP") {
-		return false
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return dnsErr.IsTemporary || dnsErr.IsTimeout
 	}
-	return true
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET)
 }
+
+// maxFetchBytes bounds FetchOptions.MaxBytes so that MaxBytes+1 cannot
+// overflow.
+const maxFetchBytes = math.MaxInt64 - 1
 
 // FetchOptions configure NewSafeHTTPClient.
 type FetchOptions struct {
-	// MaxBytes caps a response body (default 5120).
+	// MaxBytes caps a response body as read from the network (default
+	// 5120). Compressed responses are never requested or decoded.
 	MaxBytes int64
 	// Timeout is a hard deadline for a whole request, body included
 	// (default 5 s).
@@ -82,7 +98,8 @@ type FetchOptions struct {
 //     a checked address, never through a proxy, and the dialer's Control
 //     hook re-checks the address actually connected, so DNS rebinding cannot
 //     swap in an internal one;
-//   - Accept: application/json, no cookie jar, no redirects;
+//   - Accept: application/json, Accept-Encoding: identity (compressed
+//     responses are never requested or decoded), no cookie jar, no redirects;
 //   - a status other than 200 is a *StatusError, a body over MaxBytes fails
 //     with ErrTooLarge when read;
 //   - Timeout bounds the whole exchange: when it passes the connection is
@@ -91,6 +108,7 @@ func NewSafeHTTPClient(opt FetchOptions) *http.Client {
 	if opt.MaxBytes <= 0 {
 		opt.MaxBytes = 5120
 	}
+	opt.MaxBytes = min(opt.MaxBytes, maxFetchBytes)
 	if opt.Timeout <= 0 {
 		opt.Timeout = 5 * time.Second
 	}
@@ -107,8 +125,10 @@ func NewSafeHTTPClient(opt FetchOptions) *http.Client {
 		ResponseHeaderTimeout:  opt.Timeout,
 		MaxResponseHeaderBytes: 64 << 10,
 		ForceAttemptHTTP2:      true,
-		MaxIdleConns:           100,
-		IdleConnTimeout:        90 * time.Second,
+		// Never gzip: the byte cap must count bytes read from the network.
+		DisableCompression: true,
+		MaxIdleConns:       100,
+		IdleConnTimeout:    90 * time.Second,
 	}
 	return &http.Client{
 		Transport:     &safeTransport{next: tr, opt: opt},
@@ -143,6 +163,7 @@ func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Del("Cookie")
 	req.Header.Del("Authorization")
 	resp, err := t.next.RoundTrip(req)
