@@ -1087,6 +1087,42 @@ def build_revision_cases() -> None:
     case("jwks-uri-with-query", "A jwks_uri may carry a query string.", step(good, ok()),
          registrations=[reg(jwks=None, jwks_uri=WIP_JWKS + "?v=2")],
          http={WIP_JWKS + "?v=2": [resp(jwks(K1))]}, tags=("fetch", "accept"))
+    # ---- URL grammar (design section 3) --------------------------------------------------
+    for i, (bad, why) in enumerate((
+        ("HTTPS://wip.example.com", "the scheme is a literal lower-case https://"),
+        ("https:///wip.example.com", "an empty host"),
+        ("https://wip.example.com:99999", "a port above 65535"),
+        ("https://wip.example.com:abc", "a non-numeric port"),
+        ("https://[::1", "an unterminated IPv6 literal"),
+        ("https://wip.example.com/a|b", "a character outside RFC 3986 in the path"),
+        ("https://wip example.com", "whitespace in the host"),
+        ("https://user@wip.example.com", "userinfo"),
+        ("https://wip.example.com/caf\u00e9", "a non-ASCII path (an IRI)"),
+    )):
+        config_case(f"config-url-grammar-{i + 1}", f"Issuer refused: {why}.", [reg(issuer=bad)], "issuer_invalid")
+    case("url-grammar-accepts", "Port, path, percent-encoding and @ in the path are allowed.",
+         step(tok(claims(iss="https://wip.example.com:8443/t/%7Euser@x")), ok(issuer="https://wip.example.com:8443/t/%7Euser@x")),
+         registrations=[reg(issuer="https://wip.example.com:8443/t/%7Euser@x")], tags=("accept",))
+    config_case("config-verifier-issuer-uppercase-localhost", "Loopback http is a literal lower-case form.", [reg()],
+                "issuer_invalid", verifier_=verifier(issuer="http://LOCALHOST:8080"))
+    config_case("config-verifier-require-resource-type", "require_resource must be a boolean.", [reg()],
+                "verifier_invalid", verifier_=verifier(require_resource="true"))
+    config_case("config-policy-null", "policy null is a missing policy.", [reg(policy=None) | {"policy": None}],
+                "policy_missing")
+    case("policy-claim-named-proto", "A policy claim named __proto__ is enforced like any other.",
+         step(good, fail("agent_not_allowed")),
+         registrations=[reg(policy=dict(DEFAULT_POLICY, claims={"__proto__": ["x"]}))], tags=("policy",))
+    rsa_tok = tok(key=RS)
+    rh, rp, rsig = rsa_tok.split(".")
+    raw = __import__("jose").b64u_decode(rsig)
+    case("rsa-signature-wrong-length", "RSA signatures are exactly the modulus length (a leading zero byte "
+         "may not be dropped).", step(f"{rh}.{rp}.{b64u(raw[1:] if raw[0] == 0 else raw + b'\x00')}",
+                                      fail("signature_invalid")),
+         registrations=[reg(jwks=jwks(RS), algorithms=["RS256"])], tags=("sig",))
+    n_lead = dict(public_jwk(RS), n=b64u(b"\x00" + __import__("jose").b64u_decode(public_jwk(RS)["n"])))
+    case("rsa-key-leading-zero-modulus", "An RSA JWK whose n has a leading zero byte still verifies.",
+         step(rsa_tok, ok()), registrations=[reg(jwks={"keys": [n_lead]}, algorithms=["RS256"])],
+         tags=("keys", "accept"))
     config_case("config-aud-tenants-empty", "An empty aud_tenants list is a mistake, not 'not configured'.",
                 [reg(aud_tenants=[])], "policy_invalid")
 

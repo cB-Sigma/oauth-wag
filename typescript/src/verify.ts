@@ -128,6 +128,17 @@ export class Verifier {
     registrations: readonly Registration[],
     extra: Pick<VerifierOptions, "replayStore" | "fetcher" | "clock"> = {},
   ): Verifier {
+    const known = ["issuer", "token_endpoint", "clock_skew", "max_lifetime", "require_resource", "key_cache_ttl", "key_refetch_interval"];
+    for (const [k, val] of Object.entries(v)) {
+      if (!known.includes(k)) throw new ConfigError("verifier_invalid", `unknown verifier field ${k}`);
+      if (val === null && k !== "token_endpoint") throw new ConfigError("verifier_invalid", `${k} must not be null`);
+    }
+    if (v.require_resource !== undefined && typeof v.require_resource !== "boolean") {
+      throw new ConfigError("verifier_invalid", "require_resource must be a boolean");
+    }
+    if (v.token_endpoint !== undefined && v.token_endpoint !== null && typeof v.token_endpoint !== "string") {
+      throw new ConfigError("issuer_invalid", "token_endpoint must be a string");
+    }
     return new Verifier({
       issuer: v.issuer,
       tokenEndpoint: v.token_endpoint ?? undefined,

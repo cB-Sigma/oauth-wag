@@ -148,6 +148,8 @@ export class PublicKey {
     readonly alg: string | undefined,
     readonly algs: readonly Alg[],
     readonly jwk: Jwk,
+    /** RSA modulus length in bytes: signatures must be exactly this long. */
+    readonly rsaBytes?: number,
   ) {}
 
   fits(alg: string): boolean {
@@ -193,6 +195,7 @@ export function jwkShape(jwk: unknown): PublicKey {
     return raw;
   };
   let algs: Alg[];
+  let rsaBytes: number | undefined;
   if (kty === "EC") {
     const c = EC_CURVES[String(j.crv)];
     if (!c || !Object.hasOwn(EC_CURVES, String(j.crv))) throw new Error("unsupported curve");
@@ -206,13 +209,24 @@ export function jwkShape(jwk: unknown): PublicKey {
     need("x", 32);
     algs = ["EdDSA"];
   } else if (kty === "RSA") {
-    if (bitLength(need("n")) < 2048) throw new Error("RSA keys must be at least 2048 bits");
+    const n = need("n");
+    if (bitLength(n) < 2048) throw new Error("RSA keys must be at least 2048 bits");
     need("e");
     algs = ["RS256", "PS256"];
+    rsaBytes = Math.ceil(bitLength(n) / 8);
   } else {
     throw new Error(`unsupported kty ${String(kty)}`);
   }
-  return new PublicKey(kid as string | undefined, alg as string | undefined, algs, pub);
+  if (rsaBytes !== undefined) {
+    // Read n and e by value: drop leading zero bytes (not every WebCrypto accepts them).
+    for (const m of ["n", "e"]) {
+      const raw = b64uDecode(pub[m] as string);
+      let i = 0;
+      while (i < raw.length - 1 && raw[i] === 0) i++;
+      pub[m] = b64uEncode(raw.subarray(i));
+    }
+  }
+  return new PublicKey(kid as string | undefined, alg as string | undefined, algs, pub, rsaBytes);
 }
 
 /** Parse a JWK Set. Unusable keys are skipped; a malformed set throws. */
@@ -237,6 +251,7 @@ export async function verifySignature(
 ): Promise<boolean> {
   if (alg === "ES256" && signature.length !== 64) return false;
   if (alg === "ES384" && signature.length !== 96) return false;
+  if ((alg === "RS256" || alg === "PS256") && signature.length !== key.rsaBytes) return false;
   if (alg === "EdDSA") {
     if (signature.length !== 64) return false;
     // Reject non-canonical S >= L (RFC 8032 5.1.7); not every WebCrypto checks it.
